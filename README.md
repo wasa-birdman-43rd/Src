@@ -16,7 +16,24 @@
 
 ## ビルドと書込み
 
-[PlatformIO](https://platformio.org/) を使います。VSCodeでは `firmware/cockpit` か `firmware/tail` のフォルダを開きます。コマンドでは次のとおりです。
+[PlatformIO](https://platformio.org/) を使います。ESP-IDFとコンパイラは初回のビルドで自動的に入るので、別にインストールする必要はありません。
+
+**書き込む前に、サーボを外すか、サーボの周辺の安全を確認してください。**
+
+### VSCodeを使う場合
+
+1. 拡張機能「PlatformIO IDE」を入れる。
+2. このリポジトリをクローンする。非公開なので、GitHubへのサインインが必要。
+3. 「フォルダーを開く」で `firmware/cockpit` か `firmware/tail` を開く。
+4. 画面下のバーのボタンを使う。✓がビルド、→が書込み、コンセントのアイコンがログ表示。
+
+うまくいかないときは、次を確認してください。
+
+- リポジトリのルートを開いていないか。`platformio.ini` が直下に無いため、PlatformIOのプロジェクトとして認識されません。
+- 置き場所のパスに空白が入っていないか。空白があるとビルドがエラーで止まります。日本語も避け、`C:\dev\Src` のような短いパスに置いてください。
+- 初回のビルドはダウンロードがあるため、数分以上かかります。
+
+### コマンドを使う場合
 
 ```sh
 pio run -d firmware/tail                  # ビルド
@@ -24,7 +41,8 @@ pio run -d firmware/tail -t upload        # USBから書込み
 pio device monitor -d firmware/tail       # ログを見る
 ```
 
-- 書込み前に、サーボを外すか、サーボの周辺の安全を確認してください。
+### 版の記録と設定の変更
+
 - 起動ログの `version` はコミットのハッシュです。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
 - `sdkconfig.defaults` を変えたら、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
 
