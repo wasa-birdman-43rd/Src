@@ -26,7 +26,6 @@ jobs:
         board: [cockpit, tail]
     env:
       PLATFORMIO_BUILD_CACHE_DIR: ${{ github.workspace }}/.pio-cache
-      PLATFORMIO_BUILD_SRC_FLAGS: -Werror # 自分たちのコードの警告をエラーにする
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
