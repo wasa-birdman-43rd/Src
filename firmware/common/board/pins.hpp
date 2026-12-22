@@ -8,6 +8,7 @@
 // 表に1行足すと定数（board::pin::kXxx）ができ、重複と使用禁止ピンの検査対象にも入る。
 #pragma once
 
+// clang-format off
 #define BOARD_PINS_COMMON(X)                                                    \
     X(kBoot, 0)       /* SW201 */                                               \
     X(kCanTx, 4)      /* TCAN3413 TXD */                                        \
@@ -46,6 +47,7 @@
 #else
 #error "BOARD_COCKPIT か BOARD_TAIL のどちらか1つを定義してください（platformio.ini）"
 #endif
+// clang-format on
 
 namespace board {
 
@@ -65,7 +67,7 @@ inline constexpr int kAssignedPins[] = {BOARD_PINS_COMMON(X) BOARD_PINS_SPECIFIC
 // ESP32-S3-WROOM-1-N16R8で外部回路に使えるGPIOか。
 constexpr bool is_usable(int gpio) {
     if (gpio < 0 || gpio > 48) return false;
-    if (gpio >= 22 && gpio <= 37) return false;               // 22〜25は存在しない、26〜37はフラッシュ・PSRAM
+    if (gpio >= 22 && gpio <= 37) return false;  // 22〜25は存在しない、26〜37はフラッシュ・PSRAM
     if (gpio == 3 || gpio == 45 || gpio == 46) return false;  // ストラップ
     return true;
 }

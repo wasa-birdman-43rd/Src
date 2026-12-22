@@ -14,8 +14,9 @@ inline constexpr std::uint32_t kBitrate = 500'000;  // CAN 2.0、500 kbps
 inline constexpr std::uint32_t kStickCommandHz = 50;  // コックピット→テールの操舵指令（約50 Hz）
 inline constexpr std::uint32_t kTimeSyncHz = 10;      // コックピットからの時刻同期（約10 Hz）
 
-inline constexpr std::uint32_t kTimeoutMs = 300;       // CANタイムアウトの初期値
-inline constexpr std::uint32_t kReturnToTrimMs = 700;  // タイムアウト後、最後の有効なトリム位置へ戻す時間（約0.7 s）
+inline constexpr std::uint32_t kTimeoutMs = 300;  // CANタイムアウトの初期値
+// タイムアウト後、最後の有効なトリム位置へ戻す時間（約0.7 s）
+inline constexpr std::uint32_t kReturnToTrimMs = 700;
 
 // 正規化操舵値。-10000〜+10000 を -100〜+100 % として扱う。
 using NormalizedCommand = std::int16_t;

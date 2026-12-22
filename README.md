@@ -13,6 +13,7 @@
 | `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、Docsとの一致 |
 
 ## ビルドと書込み
 
@@ -46,7 +47,18 @@ pio device monitor -d firmware/tail       # ログを見る
 - 起動ログの `version` はコミットのハッシュです。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
 - `sdkconfig.defaults` を変えたら、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
 
-Pull Requestと `main` への反映時に、GitHub Actionsが両基板をビルドします。
+## 自動検査
+
+Pull Requestと `main` への反映時に、GitHub Actionsが次を実行します。
+
+| 名前 | 内容 | 実行する条件 |
+| --- | --- | --- |
+| Check | 共通ヘッダのテスト、GPIO割当とDocsの照合、書式 | すべての変更 |
+| Build | 両基板のビルド。自分たちのコードの警告はエラーになる | `firmware/` などビルドに関係する変更 |
+
+- `main` のビルド結果（書込み用のファイルとELF）は、GitHubのActionsの実行結果から90日間ダウンロードできます。
+- 「書式」で失敗したら、VSCodeで該当ファイルを開き、右クリックの「ドキュメントのフォーマット」を実行してください。設定は `.clang-format` にあります。
+- 「GPIO割当をDocsと照合」で失敗したら、`pins.hpp` とDocsの仕様書のどちらが正しいかを確認し、ずれている方を直してください。Docsは `main` ブランチと比べます。
 
 ## 決まっていないこと
 

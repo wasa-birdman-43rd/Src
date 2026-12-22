@@ -1,9 +1,13 @@
+# 実機向けのビルド。時間がかかるので、ファームウェアに関係する変更だけで実行する。
 name: Build
 
 on:
   push:
     branches: [main]
+    paths: ["firmware/**", ".github/workflows/build.yml"]
   pull_request:
+    paths: ["firmware/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,6 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         board: [cockpit, tail]
+    env:
+      PLATFORMIO_BUILD_CACHE_DIR: ${{ github.workspace }}/.pio-cache
+      PLATFORMIO_BUILD_SRC_FLAGS: -Werror # 自分たちのコードの警告をエラーにする
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,7 +34,22 @@ jobs:
           python-version: "3.13"
       - uses: actions/cache@v6
         with:
-          path: ~/.platformio
-          key: platformio-${{ matrix.board }}-${{ hashFiles('firmware/*/platformio.ini') }}
-      - run: pip install platformio==6.2.0
+          path: |
+            ~/.platformio
+            .pio-cache
+          key: pio-${{ matrix.board }}-${{ hashFiles(format('firmware/{0}/platformio.ini', matrix.board), format('firmware/{0}/sdkconfig.defaults', matrix.board)) }}
+      - run: pip install --quiet platformio==6.2.0
       - run: pio run -d firmware/${{ matrix.board }}
+      - name: 書込み用のファイルを保存
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.board }}-${{ github.sha }}
+          path: |
+            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/bootloader.bin
+            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/partitions.bin
+            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/firmware.bin
+            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/firmware.elf
+          include-hidden-files: true # .pio は隠しフォルダ扱いになる
+          if-no-files-found: error
+          retention-days: 90

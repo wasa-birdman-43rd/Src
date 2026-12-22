@@ -1,0 +1,34 @@
+# 短時間で終わる検査。すべての変更で実行する。
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: wasa-birdman-43rd/Docs
+          path: .docs
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: 共通ヘッダのテスト
+        run: python3 tests/host/run.py
+      - name: GPIO割当をDocsと照合
+        if: ${{ !cancelled() }}
+        run: python3 tests/check_docs_pins.py .docs
+      - name: 書式
+        if: ${{ !cancelled() }}
+        run: |
+          pip install --quiet clang-format==20.1.8
+          git ls-files -z '*.cpp' '*.hpp' '*.h' | xargs -0 clang-format --dry-run --Werror

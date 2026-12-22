@@ -15,6 +15,8 @@
 ## 確認
 
 - `pio run -d firmware/cockpit` と `pio run -d firmware/tail` が通ること。
+- 共通ヘッダを変えたら `python3 tests/host/run.py` が通ること（g++が必要。無ければGitHub Actionsの結果で確認する）。
+- 検査を通すために、テストを消したり条件を緩めたりしない。
 - Pull Requestに、ビルドだけか実機で確認したかを書く。実機で確認したときは、基板の版と試験条件も書く。
 
 ## レビュー

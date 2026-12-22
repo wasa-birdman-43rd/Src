@@ -1,0 +1,66 @@
+// 起動直後のGPIOの状態を、PC上の代用ドライバで確かめる。
+#include <cstdio>
+
+#include "board/safe_state.hpp"
+#include "protocol/can_messages.hpp"
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++failures;
+}
+
+// 一度も逆のレベルを出さずに、指定したレベルで駆動しているか。
+bool driven_only(int gpio, bool level) {
+    bool driven = false;
+    for (const fake::Event& event : fake::events) {
+        if (event.gpio != gpio || !event.drives) continue;
+        if (event.level != level) return false;
+        driven = true;
+    }
+    return driven && fake::pins[gpio].mode == GPIO_MODE_OUTPUT && fake::pins[gpio].level == level;
+}
+
+bool hi_z(int gpio) {
+    const fake::Pin& pin = fake::pins[gpio];
+    return pin.configured && pin.mode == GPIO_MODE_DISABLE && !pin.pulled;
+}
+
+#if defined(BOARD_COCKPIT)
+// 指定したGPIOを最初に操作した順番。操作していなければ -1。
+int first_event(int gpio) {
+    for (int i = 0; i < static_cast<int>(fake::events.size()); ++i) {
+        if (fake::events[i].gpio == gpio) return i;
+    }
+    return -1;
+}
+#endif
+
+}  // namespace
+
+int main() {
+    // ソフトリセットの直前に、全ピンが危険側のレベルで残っていた場合を想定する。
+    for (int gpio = 0; gpio < 49; ++gpio) fake::pins[gpio].level = true;
+    fake::pins[board::pin::kCanStb].level = false;
+
+    board::enter_safe_state();
+
+    check(driven_only(board::pin::kCanStb, true), "CANトランシーバがスタンバイ");
+    check(hi_z(board::pin::kWdi), "WDIがHi-Z");
+
+#if defined(BOARD_COCKPIT)
+    check(driven_only(board::pin::kSdPowerEn, false), "SD電源がOFF");
+    const int power_off = first_event(board::pin::kSdPowerEn);
+    for (int gpio :
+         {board::pin::kSdClk, board::pin::kSdCmd, board::pin::kSdD0, board::pin::kSdD3}) {
+        check(hi_z(gpio) && first_event(gpio) < power_off, "SD電源を切る前に信号線を離す");
+    }
+#elif defined(BOARD_TAIL)
+    check(driven_only(board::pin::kIcsEn, false), "ICSの送信が無効");
+#endif
+
+    return failures == 0 ? 0 : 1;
+}
