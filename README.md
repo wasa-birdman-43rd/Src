@@ -1,1 +1,43 @@
-# Src
+# WASA 43代 鳥人間電装 ファームウェア
+
+操舵基板（Cockpit・Tail）のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
+
+> **現在の状態（2026-12-22）**：起動確認だけです。GPIOを安全側に設定し、STAT LEDを点滅させます。操舵、CAN、外部ウォッチドッグの更新は未実装で、実機では未確認です。
+
+## 構成
+
+| 場所 | 内容 |
+| --- | --- |
+| `firmware/cockpit/` | Cockpit操舵基板のPlatformIOプロジェクト |
+| `firmware/tail/` | Tail操舵基板のPlatformIOプロジェクト |
+| `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
+| `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
+| `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
+
+## ビルドと書込み
+
+[PlatformIO](https://platformio.org/) を使います。VSCodeでは `firmware/cockpit` か `firmware/tail` のフォルダを開きます。コマンドでは次のとおりです。
+
+```sh
+pio run -d firmware/tail                  # ビルド
+pio run -d firmware/tail -t upload        # USBから書込み
+pio device monitor -d firmware/tail       # ログを見る
+```
+
+- 書込み前に、サーボを外すか、サーボの周辺の安全を確認してください。
+- 起動ログの `version` はコミットのハッシュです。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
+- `sdkconfig.defaults` を変えたら、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
+
+Pull Requestと `main` への反映時に、GitHub Actionsが両基板をビルドします。
+
+## 決まっていないこと
+
+| 項目 | 現在の扱い | 決める場所 |
+| --- | --- | --- |
+| CAN ID、バイト順、ペイロード | 定義していない。`protocol::kFrozen` が `false` の間は送受信を組み込まない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
+| 開発環境（pioarduinoかESP-IDFか） | 両基板ともESP-IDF v5.5.3で仮置き | [Cockpit仕様 §19.3](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#193-ファームウェアで決めること未凍結) |
+| 飛行用ビルドの設定（ログ停止など） | 未作成 | [Cockpit仕様 §15.6](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#156-診断記録microsd未凍結) |
+
+## 変更するとき
+
+`main` に直接書かず、ブランチを作ってPull Requestを出します。実装とレビューの決まりは [AGENTS.md](AGENTS.md) にあります。
