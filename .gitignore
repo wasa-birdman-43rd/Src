@@ -1,0 +1,20 @@
+# PlatformIO
+.pio/
+
+# sdkconfig.defaults から生成される
+sdkconfig
+sdkconfig.*
+!sdkconfig.defaults
+
+# ESP-IDFの依存管理
+managed_components/
+
+# エディタ・OS
+.vscode/
+.cache/
+compile_commands.json
+.DS_Store
+Thumbs.db
+
+# 認証情報
+.env

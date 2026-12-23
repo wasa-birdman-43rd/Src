@@ -1,0 +1,14 @@
+# 変更したら、生成済みの sdkconfig.tail を消してからビルドする（残っていると古い値が優先される）。
+
+# N16R8
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# UART0は外部コネクタが無いので、ログはUSBへ出す
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# パニック時にフラッシュへ書かず、再起動を遅らせない
+CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
+
+# GPIO15・16が外部32 kHz水晶の端子と兼用のため
+CONFIG_RTC_CLK_SRC_INT_RC=y
