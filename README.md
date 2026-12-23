@@ -65,7 +65,7 @@ Pull Requestと `main` への反映時に、GitHub Actionsが次を実行しま�
 | 項目 | 現在の扱い | 決める場所 |
 | --- | --- | --- |
 | CAN ID、バイト順、ペイロード | 定義していない。`protocol::kFrozen` が `false` の間は送受信を組み込まない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
-| 飛行用ビルドの設定（ログ停止など） | 未作成 | [Cockpit仕様 §15.6](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#156-診断記録microsd未凍結) |
+| 飛行用ビルドの設定（ログ停止など） | 未作成 | [Cockpit仕様 §12.6](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#126-診断記録microsd) |
 
 ## 変更するとき
 

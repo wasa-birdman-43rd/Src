@@ -1,8 +1,8 @@
 // GPIO割当。Cockpit・Tail共通のヘッダで、基板ごとに切り替える。
 //
 // 正本はDocsの仕様書。変更するときはDocsと同時に直す。
-//   Cockpit: specifications/cockpit_control_board_spec.md §5.2【確定】
-//   Tail:    specifications/tail_control_board_spec.md §13
+//   Cockpit: specifications/cockpit_control_board_spec.md §4（確定）
+//   Tail:    specifications/tail_control_board_spec.md §4
 //            （Hard feature/Tail 3488f5b のU201のネットと照合、2026-12-22）
 //
 // 表に1行足すと定数（board::pin::kXxx）ができ、重複と使用禁止ピンの検査対象にも入る。
