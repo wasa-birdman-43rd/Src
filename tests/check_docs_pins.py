@@ -10,7 +10,7 @@ from pathlib import Path
 
 PINS = Path(__file__).resolve().parents[1] / "firmware" / "common" / "board" / "pins.hpp"
 
-# 仕様書の「機能」欄の名前と、pins.hppの定数名の対応。
+# 仕様書の「信号名」欄（旧版は「機能」欄）の名前と、pins.hppの定数名の対応。
 NAMES = {
     "BOOT": "kBoot",
     "CAN_TX": "kCanTx",
@@ -47,8 +47,8 @@ NAMES = {
 }
 
 SPECS = {
-    "Cockpit": ("specifications/cockpit_control_board_spec.md", "## 5.2 GPIO割当", 2),
-    "Tail": ("specifications/tail_control_board_spec.md", "## 13. GPIO割当", 1),
+    "Cockpit": "specifications/cockpit_control_board_spec.md",
+    "Tail": "specifications/tail_control_board_spec.md",
 }
 
 
@@ -65,30 +65,41 @@ def code_pins():
     return {"Cockpit": {**shared, **parse(cockpit)}, "Tail": {**shared, **parse(tail)}}
 
 
-def spec_pins(docs, name, start, column):
+def split_row(line):
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def gpio_rows(lines):
+    """「GPIO」と「信号名」（旧版は「機能」）の列を持つ最初の表から、(GPIO, 信号名) を順に返す。"""
+    for i, line in enumerate(lines):
+        header = split_row(line) if line.startswith("|") else []
+        name = next((column for column in ("信号名", "機能") if column in header), None)
+        if name is None or header[0] != "GPIO":
+            continue
+        for row in lines[i + 2 :]:
+            if not row.startswith("|"):
+                return
+            cells = split_row(row)
+            yield cells[0], cells[header.index(name)]
+        return
+
+
+def spec_pins(docs, name):
     """仕様書のGPIO表を {定数名: GPIO} にする。読めない行は問題として返す。"""
     pins, problems = {}, []
-    lines = (docs / name).read_text(encoding="utf-8").splitlines()
-    begin = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
-    if begin is None:
-        return pins, [f"{name} に見出し「{start}」がない"]
-
-    for line in lines[begin + 1 :]:
-        if line.startswith("#"):
-            break
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not re.fullmatch(r"\d+( / \d+)?", cells[0]) or len(cells) <= column:
+    for gpio, signal in gpio_rows((docs / name).read_text(encoding="utf-8").splitlines()):
+        signal = signal.replace("−", "-")
+        if signal == "予備":
             continue
-        function = cells[column].replace("−", "-")
-        if function == "予備":
-            continue
-        if function == "UART0 TX / RX":
-            tx, rx = cells[0].split(" / ")
+        if signal == "UART0 TX / RX":
+            tx, rx = gpio.split(" / ")
             pins.update(kUart0Tx=int(tx), kUart0Rx=int(rx))
-        elif function in NAMES:
-            pins[NAMES[function]] = int(cells[0])
+        elif not gpio.isdigit():
+            problems.append(f"{name} のGPIO表の「{gpio}」を番号として読めない")
+        elif signal in NAMES:
+            pins[NAMES[signal]] = int(gpio)
         else:
-            problems.append(f"{name} のGPIO{cells[0]}「{function}」に対応する定数名が未登録")
+            problems.append(f"{name} のGPIO{gpio}「{signal}」に対応する定数名が未登録")
     if not pins:
         problems.append(f"{name} のGPIO表を読み取れない")
     return pins, problems
@@ -99,8 +110,8 @@ def main():
         print(__doc__)
         return 2
     docs, code, failed = Path(sys.argv[1]), code_pins(), False
-    for board, (name, start, column) in SPECS.items():
-        spec, problems = spec_pins(docs, name, start, column)
+    for board, name in SPECS.items():
+        spec, problems = spec_pins(docs, name)
         for pin in sorted(set(spec) | set(code[board])):
             if spec.get(pin) != code[board].get(pin):
                 problems.append(f"{pin}: Docsは{spec.get(pin)}、pins.hppは{code[board].get(pin)}")

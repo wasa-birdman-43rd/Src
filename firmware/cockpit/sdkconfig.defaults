@@ -7,12 +7,12 @@ CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 # UART0は外部コネクタが無いので、ログはUSBへ出す
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
-# パニック時にフラッシュへ書かない（Cockpit仕様 §15.6の7）
+# パニック時にフラッシュへ書かない（Cockpit仕様 §12.6の7）
 CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
 
-# GPIO15・16が外部32 kHz水晶の端子と兼用のため（同 §15.1）
+# GPIO15・16が外部32 kHz水晶の端子と兼用のため（同 §12.1）
 CONFIG_RTC_CLK_SRC_INT_RC=y
 
-# 1 tick＝1 ms。ADCのSPI転送のタイムアウトに使う（同 §9.7）
+# 1 tick＝1 ms。ADCのSPI転送のタイムアウトに使う（同 §8.7）
 CONFIG_FREERTOS_HZ=1000
 CONFIG_SPI_MASTER_IN_IRAM=y
