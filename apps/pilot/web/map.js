@@ -337,13 +337,24 @@
         .forEach((k) => this.drawAim(own, k, box, taken, `${w} ${h} ${look.range} ${look.up}`));
     }
 
-    // プラットホーム。上から見た台と通路を、沖へ向けて描く。先端の中央が発進位置。
+    // プラットホームの絵と名前
+    drawBase(f) {
+      const [x, y] = f.at(this.base);
+      const a = (this.site.venue.base.dir - f.turn) * RAD;
+      const u = this.u * (f.all ? 0.6 : 0.9);
+      this.drawDeck(x, y, a, u);
+      if (!contains([-u * 16, -u * 16, f.w + u * 16, f.h + u * 16], [x, y])) return;
+      const size = this.u * 4.8;
+      const half = [size * 1.8, size * 0.75];
+      const spot = this.besideDeck(f, [x, y], a, u, half);
+      this.label(this.site.venue.base.name, ...spot, size);
+      f.taken.push(boxAt(spot, half), boxAt([x, y], [u * 9, u * 9]));
+    }
+
+    // 上から見た台と通路を、沖へ向けて描く。先端の中央が発進位置。
     // 見分けられるように、実際より大きく描く。地図の縮尺に合わせて大きさは変えない。形は絵で、寸法ではない。
-    drawBase({ at, turn, all, w, h, taken }) {
-      const g = this.g;
-      const [x, y] = at(this.base);
-      const a = (this.site.venue.base.dir - turn) * RAD;
-      const u = this.u * (all ? 0.6 : 0.9);
+    drawDeck(x, y, a, u) {
+      const { g } = this;
       // 沖を上にした図。台は幅12、奥行き9、通路は幅4.4、長さ7
       const shape = () => {
         g.beginPath();
@@ -398,13 +409,11 @@
       g.strokeStyle = '#c40018';
       g.stroke();
       g.restore();
+    }
 
-      const r = u * 16;
-      if (x < -r || x > w + r || y < -r || y > h + r) return;
-      // 名前は、飛び出す側と軌跡を避けて、岸の側か、台の横に置く。画面の中へ寄せたうえで、
-      // 台、風、北の印、距離の目安、下の札、ほかの名前に重ならない所を選ぶ
-      const size = this.u * 4.8;
-      const half = [size * 1.8, size * 0.75];
+    // 台の名前の置き場所。飛び出す側と軌跡を避けて、岸の側か、台の横に置く。画面の中へ寄せたうえで、
+    // 台、風、北の印、距離の目安、下の札、ほかの名前に重ならない所を選ぶ
+    besideDeck({ w, h, taken }, [x, y], a, u, half) {
       const sin = Math.sin(a);
       const cos = Math.cos(a);
       const local = (px, py) => [(px * cos + py * sin) / u, (py * cos - px * sin) / u]; // 画面の向きから、台の図の向きへ
@@ -426,8 +435,7 @@
         const bad = (onDeck(px, py) ? 2 : 0) + (hits(taken, boxAt([px, py], half)) ? 1 : 0);
         if (!best || bad < best.bad) best = { bad, spot: [px, py] };
       }
-      this.label(this.site.venue.base.name, ...best.spot, size);
-      taken.push(boxAt(best.spot, half), boxAt([x, y], [u * 9, u * 9]));
+      return best.spot;
     }
 
     // パイロンの札。画面の中にあるかに関わらず、全部のパイロンの方向と距離を、決まった場所に出す。

@@ -1,7 +1,8 @@
 // 偽データ。計測基板の代わりに、frame.jsと同じ形のデータを作る。画面に触らないので、Nodeの試験でも使う。
 //
 // 場面の代わりになるもの（Demo、mission.jsのMission、phone.jsのPhone）が持つ値と関数
-// - 必ず持つ：t、before（始まる前の軌跡）、done（終わったか）、speed（doneのときだけ見る）、step(dt)、frames()、chaser()、mark()
+// - 必ず持つ：t、before（始まる前の軌跡）、done（終わったか）、step(dt)、frames()、chaser()、mark()
+// - doneがtrueになるものだけが持つ：speed（止まったかを見る）
 // - あるときだけ使う：events（出来事の時刻）、pins（会場の代わりに出すパイロン）、mesh（想定の予報）、relax（会場の代わりに使う期限と誤差）、phone（スマホの測位か）
 (function (root) {
   const node = typeof module === 'object' && module.exports;
@@ -57,8 +58,8 @@
       this.scene = list.find((s) => s.key === key) || list[0];
       const { toXY } = this.site.proj;
       // rateは曲げたい速さ [度/s]、helmとliftはラダーとエレベーターの実位置 [%]、pullはエレベーターの入力 [%]、
-      // fromは、見せ始めた時刻。始まる前の分を飛んでいる間は0
-      Object.assign(this, { t: 0, seq: 0, turn: 0, rate: 0, marks: 0, leg: 0, done: false, before: [], helm: 0, lift: 0, pull: 0, climb: 0, aim: null, enter: null, from: 0 });
+      // fromは、見せ始めた時刻。始まる前の分を飛んでいる間はnull
+      Object.assign(this, { t: 0, seq: 0, turn: 0, rate: 0, marks: 0, leg: 0, done: false, before: [], helm: 0, lift: 0, pull: 0, climb: 0, aim: null, enter: null, from: null });
       const { at, dir } = this.site.start;
       if (this.lake) {
         Object.assign(this, { route: ROUTE.map(toXY), p: at, speed: 4, alt: 9, wind: [1.6, -1.1] });
@@ -97,7 +98,7 @@
 
     // 見せ始めてからの時間 [s]。始まる前の分を飛んでいる間は0
     get shown() {
-      return this.from ? this.t - this.from : 0;
+      return this.from === null ? 0 : this.t - this.from;
     }
 
     // 決まった波の足し合わせ。毎回同じ動きになる。
@@ -114,7 +115,7 @@
       const faint = key === 'fade' ? this.shown % 40 : 0;
       if (faint > 5 && faint < 30) return { speed: faint > 18 ? 5.9 : 7, alt: 1, tv: 3, ta: 12 };
       if (!this.lake && this.speed < 6.6 && this.alt < 0.2) return { speed: 7.6, alt: 0, tv: 3, ta }; // 滑走中
-      return { speed: key === 'clog' && this.from ? 5.6 : 7.2, alt: this.lake ? 3.2 : 1.8, tv: 3, ta };
+      return { speed: key === 'clog' && this.from !== null ? 5.6 : 7.2, alt: this.lake ? 3.2 : 1.8, tv: 3, ta };
     }
 
     step(dt) {
@@ -140,7 +141,7 @@
     // 目ざす進路。通る点に着いたら、次の点へ替える
     course() {
       // 区域に入る場面では、しばらく中を飛んでから引き返す。横へずれる場面では、元へ戻る。
-      if (this.aim !== null && this.from) {
+      if (this.aim !== null && this.from !== null) {
         if (this.scene.key === 'side' && this.shown > 10) this.aim = null;
         if (this.scene.key === 'zone' && this.enter && this.t - this.enter > 20) this.aim = this.back;
       }
