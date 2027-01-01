@@ -1,6 +1,7 @@
-// 起動直後のGPIOの状態を、PC上の代用ドライバで確かめる。
+// 起動直後のGPIOの状態と、外部ウォッチドッグへの信号を、PC上の代用ドライバで確かめる。
 #include <cstdio>
 
+#include "board/external_watchdog.hpp"
 #include "board/safe_state.hpp"
 #include "protocol/can_messages.hpp"
 
@@ -39,6 +40,49 @@ int first_event(int gpio) {
 }
 #endif
 
+// WDIに出しているレベル。Hi-Zなら -1。
+int wdi() {
+    const fake::Pin& pin = fake::pins[board::pin::kWdi];
+    return pin.mode == GPIO_MODE_OUTPUT ? pin.level : -1;
+}
+
+void test_external_watchdog(bool floating_level) {
+    board::enter_safe_state();
+    fake::pins[board::pin::kWdi].input = floating_level;
+    board::Beats<2> beats{};
+    board::ExternalWatchdog<2> watchdog;
+
+    watchdog.update(beats);
+    ++beats[0];
+    watchdog.update(beats);
+    ++beats[1];
+    watchdog.update(beats);
+    check(wdi() == -1, "見張るタスクが全部進むまで、WDIはHi-Z");
+
+    fake::events.clear();
+    bool toggled = true;
+    int level = floating_level;
+    for (int i = 0; i < 4; ++i) {
+        ++beats[0];
+        beats[1] += 5;
+        watchdog.update(beats);
+        level = !level;
+        toggled &= wdi() == level;
+    }
+    check(toggled, "全部が進むたびにWDIを反転し、最初も必ずエッジを作る");
+    int driven = 0;
+    for (const fake::Event& event : fake::events) driven += event.drives;
+    check(driven == 1, "出力への切替は1回だけで、以後はHi-Zへ戻さない");
+
+    bool stopped = true;
+    for (int i = 0; i < 4; ++i) {
+        ++beats[i % 2];  // 片方だけが進む
+        watchdog.update(beats);
+        stopped &= wdi() == level;
+    }
+    check(stopped, "1つでも止まったら反転しない");
+}
+
 }  // namespace
 
 int main() {
@@ -61,6 +105,9 @@ int main() {
 #elif defined(BOARD_TAIL)
     check(driven_only(board::pin::kIcsEn, false), "ICSの送信が無効");
 #endif
+
+    test_external_watchdog(false);
+    test_external_watchdog(true);
 
     return failures == 0 ? 0 : 1;
 }
