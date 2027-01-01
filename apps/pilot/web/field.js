@@ -1,4 +1,4 @@
-// 富士川滑空場の周りの地図。自動で書き出したデータなので、手で直さない。滑走路の端の座標はcourse.jsにある。
+// 富士川滑空場の周りの地図。自動で書き出したデータなので、手で直さない。滑走路の端の座標はvenues.jsにある。
 // 出典：(c) OpenStreetMap contributors、ODbL 1.0（https://www.openstreetmap.org/copyright）
 // Overture Maps 2026-12-16.0 の base と transportation から、滑空場の周り3.0 × 3.8 kmを切り出した。
 // 単位はm。原点は北緯35.121度、東経138.6317度で、[東, 北]。roadsの先頭は線の太さ [m]。

@@ -21,7 +21,7 @@ test('飛行のデータが、20バイトで往復する', () => {
 
 test('ない値は、0でなくnullになる', () => {
   const d = Frame.decode(Frame.encodeFlight({ seq: 0, t: 0, pitot: null, alt: NaN }));
-  assert.deepEqual([d.pitot, d.wind, d.alt, d.rpm, d.heading], [null, null, null, null, null]);
+  assert.deepEqual([d.pitot, d.wind, d.alt, d.rpm, d.heading, d.battery], [null, null, null, null, null, null]);
 });
 
 test('位置は1 cmより細かく往復する', () => {

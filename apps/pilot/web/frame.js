@@ -111,7 +111,7 @@
         recError: !!(f & FLAG.REC_ERROR),
         can: !!(f & FLAG.CAN),
         marks: b.getUint8(18),
-        battery: b.getUint8(19) * 0.05,
+        battery: b.getUint8(19) ? b.getUint8(19) * 0.05 : null, // 0は、測れていないことを示す
       };
     }
     if (type === TYPE.POSITION) {

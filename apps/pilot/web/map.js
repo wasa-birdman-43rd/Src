@@ -1,32 +1,44 @@
-// 地図を描く。湖は真上から見た図、滑走路は道路のように奥行きを付けた図にする。
-// どちらも、進んでいる向きを上にし、自機の位置を固定する。
+// 地図を描く。真上から見た図に、軌跡と自機を重ねる。
 (function (root) {
   const RAD = Math.PI / 180;
-  const C = { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', route: '#0a3fa8', grass: '#cfd6b4', road: '#f4f1e6', asphalt: '#5b6168', ink: '#0b0f14', zone: '#8d99a3', alert: '#c40018' };
+  const COLORS = {
+    light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
+    dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
+  };
 
   class MapView {
     constructor(canvas) {
       this.canvas = canvas;
       this.g = canvas.getContext('2d');
-      this.scale = null;
     }
 
     setSite(site, field) {
       this.site = site;
       this.field = field;
-      this.scale = null;
-      if (site.shore) {
-        const p = new Path2D();
-        for (const r of site.shore.rings) {
-          r.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
-          p.closePath();
-        }
-        this.lake = p;
-        this.marks = site.venue.landmarks.map((m) => ({ name: m.name, at: site.proj.toXY(m) }));
+      const toXY = site.proj.toXY;
+      const a = toXY(site.venue.all.sw);
+      const b = toXY(site.venue.all.ne);
+      this.all = { x0: a[0], y0: a[1], x1: b[0], y1: b[1] };
+      this.marks = site.venue.landmarks.map((m) => ({ name: m.name, size: m.size, at: toXY(m) }));
+      if (!site.shore) return;
+      this.lake = new Path2D();
+      for (const r of site.shore.rings) {
+        r.forEach(([x, y], i) => (i ? this.lake.lineTo(x, y) : this.lake.moveTo(x, y)));
+        this.lake.closePath();
+      }
+      this.base = toXY(site.venue.base);
+      // 発進位置のまわりは、禁止区域から外す
+      this.open = new Path2D();
+      this.open.rect(-1e5, -1e5, 2e5, 2e5);
+      this.open.arc(...this.base, site.venue.zone.exempt, 0, 7);
+      this.areas = new Path2D();
+      for (const r of site.venue.zone.areas) {
+        r.map(toXY).forEach(([x, y], i) => (i ? this.areas.lineTo(x, y) : this.areas.moveTo(x, y)));
+        this.areas.closePath();
       }
     }
 
-    // 斜線の模様。色ごとに1回だけ作る。
+    // 斜線の模様。色と大きさが変わったときだけ作る。
     hatch(color, size) {
       const key = color + size;
       if (this.hatchKey !== key) {
@@ -47,256 +59,280 @@
       return this.pattern;
     }
 
-    draw(v, nav, line, u) {
-      const c = this.canvas;
-      const r = c.getBoundingClientRect();
+    // wを渡すと、画面の端で切れないように内側へ寄せる
+    label(text, x, y, size, align = 'center', w = 0) {
+      const g = this.g;
+      g.font = `700 ${size}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
+      const half = g.measureText(text).width / 2 + size * 0.8;
+      if (w) x = Math.max(half, Math.min(w - half, x));
+      g.textAlign = align;
+      g.textBaseline = 'middle';
+      g.lineJoin = 'round';
+      g.lineWidth = size * 0.3;
+      g.strokeStyle = this.c.halo;
+      g.strokeText(text, x, y);
+      g.fillStyle = this.c.ink;
+      g.fillText(text, x, y);
+    }
+
+    // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
+    // nowは今の時刻、insideは禁止区域の中か、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, look, u }) {
+      const el = this.canvas;
+      const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
       const w = Math.round(r.width * px);
       const h = Math.round(r.height * px);
       if (!w || !h) return;
-      if (c.width !== w || c.height !== h) {
-        c.width = w;
-        c.height = h;
+      if (el.width !== w || el.height !== h) {
+        el.width = w;
+        el.height = h;
       }
-      this.u = u * px;
       const g = this.g;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      if (!v.pos) {
-        // 位置がないときは地図を消す。最後の位置を、今の位置のように見せない。
-        g.fillStyle = '#c9ced4';
-        g.fillRect(0, 0, w, h);
-        return;
-      }
-      const dir = nav.ok ? nav.ref : 0;
-      if (this.site.shore) this.drawLake(v, nav, line, dir, w, h);
-      else this.drawRunway(v, nav, dir, w, h);
-    }
-
-    me(x, y, s) {
-      const g = this.g;
-      g.beginPath();
-      g.moveTo(x, y - s * 1.25);
-      g.lineTo(x + s * 0.9, y + s * 0.9);
-      g.lineTo(x, y + s * 0.45);
-      g.lineTo(x - s * 0.9, y + s * 0.9);
-      g.closePath();
-      g.lineJoin = 'round';
-      g.lineWidth = s * 0.5;
-      g.strokeStyle = '#fff';
-      g.stroke();
-      g.fillStyle = C.ink;
-      g.fill();
-    }
-
-    label(text, x, y, size) {
-      const g = this.g;
-      g.font = `700 ${size}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.lineJoin = 'round';
-      g.lineWidth = size * 0.3;
-      g.strokeStyle = '#fff';
-      g.strokeText(text, x, y);
-      g.fillStyle = C.ink;
-      g.fillText(text, x, y);
-    }
-
-    // ---- 湖 ----
-    drawLake(v, nav, line, dir, w, h) {
-      const g = this.g;
-      const u = this.u;
-      const view = this.site.venue.view;
-      const close = !!nav.zone || nav.kind === 'turn' || (nav.next !== null && nav.dist < view.near);
-      const want = h / (close ? view.near * 1.5 : view.far);
-      this.scale = this.scale ? this.scale + (want - this.scale) * 0.12 : want;
-      const s = this.scale;
+      const c = (this.c = COLORS[look.color]);
+      this.u = u *= px;
+      const all = look.range === 'all' || !last;
+      const north = all || look.up === 'north';
+      const turn = north ? 0 : last.dir;
+      // 全体では、知らせの帯と下の札が出る所を空けておく。自機が下に隠れないため。
+      const top = all ? u * 23 : 0;
+      const room = all ? h - top - u * 10 : h;
+      const box = Core.cover(this.all, last && last.pos, (u * 7 * (this.all.y1 - this.all.y0)) / room);
+      const center = all ? [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2] : last.pos; // 途切れている間は、最後の位置のまま動かさない
+      const s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / this.site.venue.range[look.range];
       const ox = w / 2;
-      const oy = h * 0.76;
-      const a = -dir * RAD;
-      const cos = Math.cos(a);
-      const sin = Math.sin(a);
+      const oy = north ? top + room / 2 : h * 0.68; // 進む向きが上のときは、前を広く取る
+      const cos = Math.cos(-turn * RAD);
+      const sin = Math.sin(-turn * RAD);
       const at = ([x, y]) => {
-        const dx = x - v.pos[0];
-        const dy = y - v.pos[1];
+        const dx = x - center[0];
+        const dy = y - center[1];
         return [ox + s * (dx * cos + dy * sin), oy - s * (dy * cos - dx * sin)];
       };
+      const screen = () => g.setTransform(1, 0, 0, 1, 0, 0);
+      // 東をx、北をyのまま描けるようにする
+      const world = () => g.setTransform(s * cos, s * sin, s * sin, -s * cos, ox - s * (center[0] * cos + center[1] * sin), oy + s * (center[1] * cos - center[0] * sin));
 
-      g.fillStyle = C.land;
-      g.fillRect(0, 0, w, h);
-      const world = () => {
-        // 東をx、北をyのまま描けるようにする
-        g.setTransform(s * cos, s * sin, s * sin, -s * cos, ox - s * (v.pos[0] * cos + v.pos[1] * sin), oy + s * (v.pos[1] * cos - v.pos[0] * sin));
+      screen();
+      g.lineJoin = g.lineCap = 'round';
+      if (this.site.shore) this.drawLake(world, screen, inside, s, w, h);
+      else this.drawField(world, screen, s, w, h);
+
+      for (const k of this.marks) {
+        const q = at(k.at);
+        const drop = (k.size + (this.site.venue.zone?.shore || 0)) * s + u * 3.5; // 島と区域が隠れないように、名前を下へ離す
+        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1] + (drop < u * 16 ? drop : 0), u * 4.6, 'center', w);
+      }
+      if (this.base && this.site.shore) {
+        const q = at(this.base);
+        g.fillStyle = c.ink;
+        g.strokeStyle = c.halo;
+        g.lineWidth = u * 0.8;
+        g.beginPath();
+        g.rect(q[0] - u * 1.6, q[1] - u * 1.6, u * 3.2, u * 3.2);
+        g.stroke();
+        g.fill();
+        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(this.site.venue.base.name, q[0], q[1] + u * 5, u * 4.6, 'center', w);
+      }
+
+      // 軌跡
+      const own = pos && at(pos);
+      this.drawTrail(parts, at, own, all ? -Infinity : now - 120, all ? 1.6 : 2.4); // 全体では、全部を同じ濃さで出す
+
+      if (own) this.me(own[0], own[1], ((dir ?? 0) - turn) * RAD, u * (all ? 4.4 : 5.5), dir !== null);
+      else {
+        // 位置がないときは、自機を消して地図を薄くする。最後の位置を、今の位置のように見せない。
+        g.fillStyle = look.color === 'dark' ? '#06090cb0' : '#c9ced4c0';
+        g.fillRect(0, 0, w, h);
+      }
+      this.drawNorth(w - u * 10, u * 10, -turn * RAD);
+      this.drawScale(s, h);
+    }
+
+    // 軌跡。sinceより前に通った分は、細く薄い線にする。来た道を戻るときに、どちらが今の跡か分かるように。
+    drawTrail(parts, at, own, since, wide) {
+      const g = this.g;
+      const old = new Path2D();
+      const fresh = new Path2D();
+      const near = this.u * 0.8; // 画面の上でほとんど動かない点は省く。長く飛んでも、描く時間を増やさないため。
+      parts.forEach((part, k) => {
+        let path = null;
+        let x, y;
+        part.forEach((p, i) => {
+          const q = at(p);
+          const next = p[2] >= since ? fresh : old;
+          if (path && next === path && i < part.length - 1 && Math.abs(q[0] - x) + Math.abs(q[1] - y) < near) return;
+          if (path && next === path) path.lineTo(...q);
+          else {
+            if (path) path.lineTo(...q);
+            next.moveTo(...q);
+            path = next;
+          }
+          [x, y] = q;
+        });
+        if (own && k === parts.length - 1) path.lineTo(...own);
+      });
+      const line = (path, color, size) => {
+        g.strokeStyle = this.c.case;
+        g.lineWidth = this.u * (size + 1.4);
+        g.stroke(path);
+        g.strokeStyle = color;
+        g.lineWidth = this.u * size;
+        g.stroke(path);
       };
+      line(old, this.c.old, wide * 0.6);
+      line(fresh, this.c.trail, wide);
+    }
+
+    // 自機。向きが分からないときは丸にする。
+    me(x, y, a, s, known) {
+      const g = this.g;
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      g.beginPath();
+      if (known) {
+        g.moveTo(0, -s * 1.25);
+        g.lineTo(s * 0.9, s * 0.9);
+        g.lineTo(0, s * 0.45);
+        g.lineTo(-s * 0.9, s * 0.9);
+        g.closePath();
+      } else g.arc(0, 0, s * 0.7, 0, 7);
+      g.lineWidth = s * 0.5;
+      g.strokeStyle = this.c.halo;
+      g.stroke();
+      g.fillStyle = this.c.ink;
+      g.fill();
+      g.restore();
+    }
+
+    drawNorth(x, y, a) {
+      const g = this.g;
+      const u = this.u;
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      g.beginPath();
+      g.moveTo(0, -u * 8.6);
+      g.lineTo(u * 2.4, -u * 4.8);
+      g.lineTo(-u * 2.4, -u * 4.8);
+      g.closePath();
+      g.lineWidth = u * 1.2;
+      g.strokeStyle = this.c.halo;
+      g.stroke();
+      g.fillStyle = this.c.ink;
+      g.fill();
+      g.restore();
+      this.label('北', x, y, u * 4.6);
+    }
+
+    // 距離の目安。画面の高さの3割に収まる、切りのよい長さにする。
+    drawScale(s, h) {
+      const g = this.g;
+      const u = this.u;
+      const max = Math.min((h * 0.3) / s, (u * 32) / s);
+      const len = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10].find((d) => d <= max) || 10;
+      const x = u * 4;
+      const y = u * 5;
+      const line = () => {
+        g.beginPath();
+        g.moveTo(x, y - u * 1.6);
+        g.lineTo(x, y);
+        g.lineTo(x + len * s, y);
+        g.lineTo(x + len * s, y - u * 1.6);
+        g.stroke();
+      };
+      g.strokeStyle = this.c.halo;
+      g.lineWidth = u * 2;
+      line();
+      g.strokeStyle = this.c.ink;
+      g.lineWidth = u * 0.9;
+      line();
+      this.label(len >= 1000 ? `${len / 1000} km` : `${len} m`, x, y + u * 4, u * 4.6, 'left');
+    }
+
+    drawLake(world, screen, inside, s, w, h) {
+      const g = this.g;
+      const c = this.c;
+      const u = this.u;
+      g.fillStyle = c.land;
+      g.fillRect(0, 0, w, h);
       world();
-      g.fillStyle = C.water;
+      g.fillStyle = c.water;
       g.fill(this.lake, 'evenodd');
-      // 禁止区域：湖岸から決めた距離の帯
-      const alert = !!nav.zone && !nav.zone.near && !nav.zone.sub?.startsWith('コース');
+      // 禁止区域：湖岸から決めた距離の帯。ふだんは灰色で、中にいるときだけ赤くする。
       const m = this.site.venue.zone.shore;
       g.save();
       g.clip(this.lake, 'evenodd');
-      g.lineJoin = 'round';
-      g.strokeStyle = alert ? C.alert : C.zone;
+      g.clip(this.open, 'evenodd');
+      g.strokeStyle = inside ? c.alert : c.zone;
       g.lineWidth = 2 * m + (u * 1.6) / s;
       g.stroke(this.lake);
-      g.strokeStyle = alert ? '#f6ccd0' : '#dfe4e8';
+      g.strokeStyle = inside ? c.alertFill : c.fill;
       g.lineWidth = 2 * m;
       g.stroke(this.lake);
-      const p = this.hatch(alert ? C.alert : C.zone, Math.max(6, Math.round(u * 4)));
-      const inv = g.getTransform().inverse();
-      p.setTransform(inv);
+      const p = this.hatch(inside ? c.alert : c.zone, Math.max(6, Math.round(u * 4)));
+      p.setTransform(g.getTransform().inverse());
       g.strokeStyle = p;
       g.stroke(this.lake);
       g.restore();
+      g.save();
+      g.clip(this.lake, 'evenodd');
+      for (const color of [inside ? c.alertFill : c.fill, p]) {
+        g.fillStyle = color;
+        g.fill(this.areas);
+      }
+      g.strokeStyle = inside ? c.alert : c.zone;
+      g.lineWidth = (u * 0.8) / s;
+      g.stroke(this.areas);
+      g.restore();
       world();
-      g.strokeStyle = C.shore;
+      g.strokeStyle = c.shore;
       g.lineWidth = (u * 0.6) / s;
       g.stroke(this.lake);
-      g.setTransform(1, 0, 0, 1, 0, 0);
-
-      // 経路：今の区間を太く、先の区間は細く
-      const pts = line.map(at);
-      g.lineJoin = g.lineCap = 'round';
-      // 先の区間は、旋回が近いときだけ出す。行きと帰りの線が並んで、取り違えないように。
-      if (pts.length > 2 && nav.next) {
-        g.beginPath();
-        pts.slice(1).forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-        g.strokeStyle = C.route;
-        g.globalAlpha = 0.45;
-        g.lineWidth = u * 1.4;
-        g.stroke();
-        g.globalAlpha = 1;
-      }
-      const goal = at(nav.aim);
-      // 目標が真横へ回る間と、禁止区域をよける間は、目標へ線を引かず、向ける方位へ引く
-      const lead = nav.passing || nav.detour ? at(Core.move(v.pos, nav.ref + nav.err, 300)) : goal;
-      g.beginPath();
-      g.moveTo(ox, oy);
-      if (!nav.unknown) g.lineTo(lead[0], lead[1]);
-      g.strokeStyle = '#fff';
-      g.lineWidth = u * 4.6;
-      g.stroke();
-      g.strokeStyle = C.route;
-      g.lineWidth = u * 3;
-      g.stroke();
-      for (const k of this.marks) {
-        const q = at(k.at);
-        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1], u * 5.4);
-      }
-      // 目標
-      g.beginPath();
-      if (!nav.unknown) g.arc(goal[0], goal[1], u * 3.6, 0, 7);
-      g.fillStyle = '#fff';
-      g.fill();
-      g.lineWidth = u * 1.8;
-      g.strokeStyle = C.route;
-      g.stroke();
-      this.me(ox, oy, u * 5.5);
+      screen();
     }
 
-    // ---- 滑走路：後ろ上から見た図 ----
-    drawRunway(v, nav, dir, w, h) {
+    drawField(world, screen, s, w, h) {
       const g = this.g;
-      const u = this.u;
-      const run = this.run;
-      const back = 45;
-      const up = 30;
-      const ct = Math.cos(25 * RAD);
-      const st = Math.sin(25 * RAD);
-      const f = Math.min(1.25 * w, 1.9 * h);
-      const own = h * 0.8;
-      const meDepth = back * ct + up * st;
-      const cy = own + (f * (back * st - up * ct)) / meDepth;
-      const cs = Math.cos(dir * RAD);
-      const sn = Math.sin(dir * RAD);
-      // 地面の点を、自機から見た [右, 前] に直す
-      const body = ([x, y]) => {
-        const dx = x - v.pos[0];
-        const dy = y - v.pos[1];
-        return [dx * cs - dy * sn, dx * sn + dy * cs];
-      };
-      const depth = (b) => (b[1] + back) * ct + up * st;
-      const show = (b) => {
-        const d = depth(b);
-        return [w / 2 + (f * b[0]) / d, cy - (f * ((b[1] + back) * st - up * ct)) / d];
-      };
-      const NEAR = 6;
-      const cut = (a, b) => {
-        const t = (NEAR - depth(a)) / (depth(b) - depth(a));
-        return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      };
-      // 手前（カメラの後ろ）を切り取ってから描く
-      const poly = (pts) => {
-        const p = pts.map(body);
-        const out = [];
-        p.forEach((b, i) => {
-          const a = p[(i + p.length - 1) % p.length];
-          const ia = depth(a) >= NEAR;
-          const ib = depth(b) >= NEAR;
-          if (ia !== ib) out.push(cut(a, b));
-          if (ib) out.push(b);
-        });
-        out.map(show).forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-        if (out.length) g.closePath();
-      };
+      const c = this.c;
+      g.fillStyle = c.grass;
+      g.fillRect(0, 0, w, h);
+      world();
       const fill = (rings, color) => {
         g.beginPath();
-        rings.forEach(poly);
+        for (const r of rings) {
+          r.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+          g.closePath();
+        }
         g.fillStyle = color;
         g.fill('evenodd');
       };
-
-      g.fillStyle = C.grass;
-      g.fillRect(0, 0, w, h);
-      const sky = cy - (f * st) / ct;
-      for (const p of this.field.water) fill(p, C.water);
-      for (const p of this.field.strip) fill(p, '#bdc79c');
-      const at = (ahead, side) => Core.move(Core.move(run.from, run.dir, ahead), run.dir + 90, side);
-      const band = (a0, a1, s0, s1) => [at(a0, s0), at(a1, s0), at(a1, s1), at(a0, s1)];
+      for (const p of this.field.water) fill(p, c.water);
+      for (const p of this.field.strip) fill(p, c.strip);
+      g.strokeStyle = c.road;
       for (const r of this.field.roads) {
-        for (let i = 1; i + 3 < r.length; i += 2) {
-          const a = [r[i], r[i + 1]];
-          const b = [r[i + 2], r[i + 3]];
-          const n = Core.bearing(a, b) + 90;
-          const q = r[0] / 2;
-          fill([[Core.move(a, n, q), Core.move(b, n, q), Core.move(b, n, -q), Core.move(a, n, -q)]], C.road);
-        }
+        g.beginPath();
+        for (let i = 1; i + 1 < r.length; i += 2) g.lineTo(r[i], r[i + 1]);
+        g.lineWidth = r[0];
+        g.stroke();
       }
-      const half = this.site.venue.runway.width / 2;
-      fill([band(0, run.length, -half, half)], C.asphalt);
-      fill([band(0, run.length, -half, -half + 0.7)], '#fff');
-      fill([band(0, run.length, half - 0.7, half)], '#fff');
-      for (let d = 10; d < run.length - 20; d += 40) fill([band(d, d + 22, -0.5, 0.5)], '#fff');
-      // 減速を始める線と、滑走路の端
-      fill([band(run.slow - 3, run.slow + 3, -half, half)], '#fff');
-      fill([band(run.slow - 2, run.slow + 2, -half, half)], C.route);
-      fill([band(run.length - 3, run.length, -half, half)], '#fff');
-      if (sky > 0) {
-        g.fillStyle = '#e9f0f4';
-        g.fillRect(0, 0, w, sky);
-      }
-      const tag = (text, ahead) => {
-        const b = body(at(ahead, 0));
-        if (depth(b) < 30) return;
-        const [x, y] = show(b);
-        this.label(text, x, Math.max(u * 4, y - u * 4), u * 5.4);
-      };
-      // 目指す先（中心線の少し先）
-      const goal = show(body(at(Core.along(v.pos, run.from, run.dir)[0] + this.site.venue.steer.ahead, 0)));
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(w / 2, own);
-      g.lineTo(goal[0], goal[1]);
-      g.strokeStyle = '#fff';
-      g.lineWidth = u * 4.2;
-      g.stroke();
-      g.strokeStyle = C.route;
-      g.lineWidth = u * 2.6;
-      g.stroke();
-      // 字は経路の線より後に描く
-      if (nav.slow) tag('滑走路の端', run.length);
-      else tag('減速', run.slow);
-      this.me(w / 2, own, u * 5.5);
+      const run = this.site.venue.runway;
+      const a = this.site.proj.toXY(run.north);
+      const b = this.site.proj.toXY(run.south);
+      const dir = Core.bearing(a, b);
+      const length = Core.dist(a, b);
+      const side = (d, x) => Core.move(Core.move(a, dir, d), dir + 90, x);
+      const bar = (d0, d1, x0, x1, color) => fill([[side(d0, x0), side(d1, x0), side(d1, x1), side(d0, x1)]], color);
+      const half = run.width / 2;
+      bar(0, length, -half, half, c.asphalt);
+      for (let d = 10; d < length - 20; d += 40) bar(d, d + 22, -0.5, 0.5, c.line);
+      bar(0, length, -half, -half + 0.8, c.line);
+      bar(0, length, half - 0.8, half, c.line);
+      bar(0, 3, -half, half, c.line);
+      bar(length - 3, length, -half, half, c.line);
+      bar(run.half - 1.5, run.half + 1.5, -half, half, c.line); // 半分の位置
+      screen();
     }
   }
 

@@ -1,126 +1,133 @@
 // 画面を組み立てる。判断はcore.jsに任せ、ここでは出すだけにする。
 // 今は偽データだけで動く。計測基板につなぐときは、次の3つを替える。
 // - source()の中身をBLEの通知に替える。読めないデータも、Store.push(null)で知らせる。
-// - 受けた時刻と今の時刻に、performance.now()を使う。loop()の0.5 sの上限は偽データを進めるためのもので、
-//   残すと、アプリが止まっていた間の古い値を新しいとみなす。
-// - 区間が変わるたびにnav.snapshot()を端末に残し、起動時にnav.restore()で戻す。
+// - 受けた時刻と今の時刻を、スリープ中も進む時計で比べる。performance.now()は、Androidではスリープ中に止まる。
+//   loop()の0.5 sの上限は偽データを進めるためのもので、残すと、止まっていた間の古い値を新しいとみなす。
+// - 軌跡を端末に残し、アプリが再起動しても続きから描く。
 (() => {
   const $ = (id) => document.getElementById(id);
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
-  const alarms = new Core.Alarms();
-  const bands = { speed: new Core.TileBand(0.2), alt: new Core.TileBand(0.2) };
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
-  let site, nav, demo, store;
+  let site, demo, store, trail, zone, facing, seen; // seenは最後に取れた位置と向き
   let from = null; // 速度をどちらで測ったか
   let now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
 
-  const ICON = {
-    arrow: 'M0-46 34-4H13V44H-13V-4H-34Z',
-    // 右へ回る旋回。左は左右を反転する。
-    uturn: 'M-42 46V-8A31 31 0 0 1 20-8V2H42L8 40-26 2H-4V-8A7 7 0 0 0-18-8V46Z',
+  // ---- 設定 ----
+  const KEY = 'pilot-look';
+  const load = () => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY));
+    } catch {
+      return null; // 読めなければ、最初の案で始める
+    }
   };
+  let look = Looks.clean(load());
+
+  function setLook(next) {
+    look = next;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(look));
+    } catch {
+      // 残せなくても、いまの画面には効く
+    }
+    const stage = $('stage');
+    for (const k of ['layout', 'color', 'alt', 'rpm']) stage.dataset[k] = look[k];
+    const plan = Looks.planFor(look);
+    for (const b of $('plans').children) b.setAttribute('aria-pressed', b.value === plan);
+    $('about').textContent = plan ? Looks.PLANS.find((p) => p.key === plan).about : '設定を変えた画面';
+    for (const { key, off } of Looks.SETTINGS) {
+      for (const i of $(`set-${key}`).querySelectorAll('input')) {
+        i.disabled = !!off && off(look);
+        i.checked = i.value === Looks.shown(look)[key];
+      }
+    }
+    if (last) render();
+  }
+
+  function buildSettings() {
+    $('plans').replaceChildren(
+      ...Looks.PLANS.map((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.value = p.key;
+        b.textContent = `案${p.key} ${p.name}`;
+        b.onclick = () => setLook({ ...Looks.planOf(p.key), warn: look.warn, voice: look.voice });
+        return b;
+      }),
+    );
+    $('list').replaceChildren(
+      ...Looks.SETTINGS.map(({ key, name, list }) => {
+        const box = document.createElement('div');
+        box.id = `set-${key}`;
+        box.setAttribute('role', 'radiogroup');
+        box.setAttribute('aria-label', name);
+        const title = document.createElement('span');
+        title.textContent = name;
+        box.append(
+          title,
+          ...list.map(([value, text]) => {
+            const l = document.createElement('label');
+            const i = document.createElement('input');
+            i.type = 'radio';
+            i.name = key;
+            i.value = value;
+            i.onchange = () => setLook({ ...look, [key]: value });
+            l.append(i, text);
+            return l;
+          }),
+        );
+        return box;
+      }),
+    );
+  }
 
   // ---- 声 ----
-  const voice = {
-    on: false,
-    key: '',
-    rank: 0,
-    at: 0,
-    // 「中心まで」などを指示につなげると、逆の向きに聞こえるので、一番大きい字だけを読む。
-    say(text, real, tone, key = text) {
-      // 青から黄、赤へと急ぎ方が上がったときは、同じ言葉でももう一度読む
-      const rank = { act: 1, caution: 2, warning: 3 }[tone] || 0;
-      const again = rank > this.rank || (tone === 'warning' && real - this.at > 4);
-      this.rank = rank;
-      if (key === this.key && !again) return;
-      this.key = key;
-      this.at = real;
-      if (!this.on || !text || !self.speechSynthesis) return;
-      speechSynthesis.cancel();
-      const s = new SpeechSynthesisUtterance(text);
-      s.lang = 'ja-JP';
-      s.rate = 1.15;
-      speechSynthesis.speak(s);
-    },
-  };
+  let said = -Infinity;
+  let spoken = '';
+  function speak(say, real) {
+    const word = say && say.tone !== 'none' && look.voice === '1' ? say.word : '';
+    if (word !== spoken) said = -Infinity; // 言葉が変わったら、すぐに読む
+    spoken = word;
+    if (!word || !self.speechSynthesis || real - said < 6) return;
+    said = real;
+    const s = new SpeechSynthesisUtterance(word);
+    s.lang = 'ja-JP';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(s);
+  }
 
   // ---- 表示 ----
   const text = (el, s) => {
     if (el.textContent !== s) el.textContent = s;
   };
 
-  function tile(el, value, limits, source, band) {
-    if (el.dataset.band !== band) el.dataset.band = band;
-    const em = el.querySelector('em');
-    const say = { low: '低い', high: '高い', lowish: '低め', highish: '高め' }[band];
-    text(em, say || source.unit);
-    em.className = say ? '' : 'unit';
-    text(el.querySelector('b'), Core.fmtShort(value));
-    const small = el.querySelector('small');
-    text(small, source.text);
-    small.className = source.alert ? 'alt' : '';
-    const [a, b] = limits.shown;
-    const at = (x) => `${Math.max(0, Math.min(100, ((x - a) / (b - a)) * 100))}%`;
-    const ok = el.querySelector('i');
-    const lo = limits.min ?? limits.low ?? a;
-    const hi = limits.max ?? limits.high ?? b;
-    ok.style.left = at(lo);
-    ok.style.width = `${((hi - lo) / (b - a)) * 100}%`;
-    if (value !== null) el.querySelector('u').style.left = at(value);
-  }
-
-  function render(v, out, alarm, real) {
-    const p = Core.panel(v, out, alarm);
-    const panel = $('panel');
-    panel.dataset.tone = p.tone;
-    panel.classList.toggle('plain', !p.icon);
-    text($('word'), p.word);
-    text($('sub'), p.sub || '');
-    $('way').style.display = p.way && !p.sub ? '' : 'none';
-    if (p.way) {
-      const [n, unit] = Core.fmtDist(p.way.dist, p.way.step);
-      text($('wayname'), `${p.way.name}まで`);
-      text($('waynum'), n);
-      text($('wayunit'), unit);
-    }
-    if (p.icon) {
-      const a = $('arrow');
-      a.setAttribute('d', ICON[p.icon]);
-      a.setAttribute('transform', p.icon === 'uturn' ? `scale(${p.dir < 0 ? -1 : 1} 1)` : `rotate(${p.angle || 0})`);
-    }
-    const tone = { act: 'var(--act)', caution: 'var(--ink)', warning: 'var(--warning)' }[p.tone] || 'var(--act)';
-    $('map').style.setProperty('--tone', tone);
-    $('left').classList.toggle('on', p.dir === -1);
-    $('right').classList.toggle('on', p.dir === 1);
-    text($('next'), p.next && out.kind !== 'turn' && !p.sub ? `次 ${Core.word(p.next, true)}` : '');
-
+  let last = null;
+  function render() {
+    const { v, at, dir } = last;
     const t = v.now;
-    const c = site.venue;
+    const say = (last.say = Core.notice(v, at, look.warn === 'near'));
+    const stage = $('stage');
+    stage.dataset.notice = say ? say.tone : '';
+    text($('notice'), say ? say.word : '');
+
     if (v.speedFrom !== from) steady.speed.push(null, t); // ピトー管と風車の値を、1つの平均に混ぜない
     from = v.speedFrom;
-    const speed = steady.speed.push(v.speed, t);
-    const alt = steady.alt.push(v.alt, t);
-    const w = out.watch;
-    const on = (id) => alarm.active.includes(id);
-    const see = w.speed || w.speedTile;
-    tile($('speed'), speed, c.speed, { unit: 'm/s', text: v.speedDiffers ? '風車と差' : v.speedFrom || '', alert: v.speedDiffers || v.speedFrom === '風車' }, bands.speed.update(speed, c.speed, { low: see, high: see }, { low: on('speedLow') }));
-    tile($('alt'), alt, c.alt, { unit: 'm', text: '', alert: false }, bands.alt.update(alt, c.alt, { low: w.altLow, high: w.altHigh }, { low: on('altLow'), high: on('altHigh') }));
+    text($('speed').querySelector('b'), Core.fmtShort(steady.speed.push(v.speed, t)));
+    text($('alt').querySelector('b'), Core.fmtShort(steady.alt.push(v.alt, t)));
+    const small = $('speed').querySelector('small');
+    text(small, v.speedDiffers ? '風車と差' : v.speedFrom || '');
+    small.className = v.speedDiffers || v.speedFrom === '風車' ? 'odd' : '';
     const rpm = steady.rpm.push(v.rpm, t);
     text($('rpm').querySelector('b'), rpm === null ? '—' : String(Math.round(rpm)));
     const rec = $('rec');
-    text(rec, !v.link ? v.silence === Infinity ? (v.unreadable ? '形式が違う' : '受信待ち') : `途切れ ${Math.floor(Math.min(999, v.silence))} s` : v.recording ? '記録中' : '記録なし');
+    text(rec, !v.link ? (v.silence === Infinity ? (v.unreadable ? '形式が違う' : '受信待ち') : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !v.recording);
     if (!holding) text($('mark'), v.marks ? `印 ${v.marks}` : '印');
 
-    const u = panel.getBoundingClientRect().height / 46;
-    map.run = nav.run;
-    map.draw(v, out, nav.line(), u);
-
-    // 旋回の予告だけは、早く曲がり始めないように、距離を先に言う。白の「直進」も読む（曲がるのをやめる合図になる）。
-    const ahead = p.tone === 'quiet' && p.next && p.way.dist > 100;
-    if (ahead) voice.say(`${Math.round(p.way.dist / 100) * 100}メートル先、${Core.word(p.next, true)}`, real, p.tone, 'ahead');
-    else if (!(p.tone === 'quiet' && p.next)) voice.say(p.word.replace(' ', ''), real, p.tone);
+    const u = parseFloat(getComputedStyle($('unit')).width) / 10;
+    const span = look.trail === 'all' ? Infinity : Number(look.trail);
+    map.draw({ now: t, pos: v.pos, dir, last: seen, parts: trail.recent(t, span), inside: at === 'inside', look, u });
   }
 
   // ---- データの受け取り ----
@@ -130,67 +137,49 @@
       demo.step(step);
       now += step;
       for (const f of demo.frames()) store.push(Frame.decode(f), now);
-      tick();
+      const v = store.read(now);
+      trail.push(v.pos, v.posAt);
+      const dir = facing.read(v) ?? null;
+      if (v.pos) seen = { pos: v.pos, dir: dir ?? seen?.dir ?? 0 };
+      last = { v, at: zone.update(v), dir };
     }
   }
-
-  let last = null;
-  function tick() {
-    const v = store.read(now);
-    const out = nav.update(v);
-    last = { v, out, alarm: alarms.update(v, out, site.venue) };
-  }
-
-  // ---- 操作 ----
-  const fillSelect = (el, list) => el.replaceChildren(...list.map((x) => new Option(x.name, x.key)));
 
   function restart() {
     demo.set($('scene').value);
     store = new Core.Store(site);
-    nav.reset();
-    alarms.reset();
+    trail = new Core.Trail(site.venue.trail);
+    zone = new Core.Zone(site);
+    facing = new Core.Facing();
     for (const s of Object.values(steady)) s.push(null, now);
-    // 場面の途中から始めるので、区間と飛行中かどうかを偽データに合わせる
-    if (demo.nav.leg !== undefined) nav.leg = demo.nav.leg;
-    nav.flying = demo.nav.flying;
-    nav.since = nav.flying ? now - 60 : null;
-    map.scale = null;
-    voice.key = '';
-    last = null;
+    // 場面が始まる前に飛んだ分の軌跡
+    now += 10;
+    for (const b of demo.before) trail.push(b.p, now - demo.t + b.t);
+    seen = null;
     source(0.1);
   }
 
-  function setChoice() {
-    nav.setChoice($('choice').value);
-    demo.setChoice($('choice').value);
-    restart();
-  }
+  const fillSelect = (el, list) => el.replaceChildren(...list.map((x) => new Option(x.name, x.key)));
 
   function setVenue() {
     site = sites[$('venue').value];
-    const c = site.venue;
-    fillSelect($('choice'), c.choices);
-    fillSelect($('scene'), scenesOf(c.type));
-    nav = Core.makeNav(site);
+    fillSelect($('scene'), scenesOf(site.venue.type));
     demo = new Demo(site);
     map.setSite(site, Field);
-    text($('provisional'), c.provisional);
+    text($('provisional'), site.venue.provisional);
     text($('credit'), Lake.credit);
     restart();
   }
 
-  fillSelect($('venue'), Object.values(Venues));
+  // ---- 操作 ----
   $('venue').onchange = setVenue;
-  $('choice').onchange = setChoice;
   $('scene').onchange = restart;
-  $('again').onclick = restart;
-  $('sound').onclick = () => {
-    voice.on = !voice.on;
-    voice.key = '';
-    text($('sound'), voice.on ? '声 入' : '声 切');
-    $('sound').setAttribute('aria-pressed', voice.on);
-    if (!voice.on && self.speechSynthesis) speechSynthesis.cancel();
+  $('open').onclick = () => $('settings').showModal();
+  // 外側を押したら閉じる。onclickがfalseを返すと中の操作まで取り消されるので、値を返さない。
+  $('settings').onclick = (e) => {
+    if (e.target === $('settings')) $('settings').close();
   };
+  $('wipe').onclick = () => trail.clear();
   $('only').onclick = () => {
     document.body.classList.add('only');
     document.documentElement.requestFullscreen?.().catch(() => {});
@@ -221,6 +210,7 @@
   // ---- 繰り返し ----
   let prev = null;
   let acc = 0;
+  let ended = null;
   function loop(ms) {
     requestAnimationFrame(loop);
     const dt = prev === null ? 0 : Math.min(0.5, (ms - prev) / 1000);
@@ -229,35 +219,30 @@
     if (acc < 0.1) return; // 描くのは1秒に10回まで。スマホを熱くしないため。
     source(Math.min(acc, 0.5) * Number($('rate').value));
     acc = 0;
-    if (last) render(last.v, last.out, last.alarm, ms / 1000);
-    // 着いて10秒たったら、最初から繰り返す
-    if (nav.arrived) ended ??= now;
+    render();
+    speak(last.say, ms / 1000);
+    // 止まって10秒たったら、場面の最初から繰り返す
+    if (demo.done && demo.speed < 0.5) ended ??= now;
     else ended = null;
     if (ended !== null && now - ended > 10) restart();
   }
-  let ended = null;
 
   // 画面の試験と撮影で使う
   self.pilot = {
-    set(venue, choice, scene, seconds) {
+    set(venue, scene, seconds, plan, more) {
       $('venue').value = venue;
       setVenue();
-      $('choice').value = choice;
-      setChoice();
       $('scene').value = scene;
       restart();
       source(seconds);
-      // 数字の平均が、撮る時点の値になるようにする
-      render(last.v, last.out, last.alarm, 0);
-      for (let i = 0; i < 40; i++) map.draw(last.v, last.out, nav.line(), $('panel').getBoundingClientRect().height / 46);
-      return { word: $('word').textContent, tone: $('panel').dataset.tone, sub: $('sub').textContent };
-    },
-    stop() {
-      source = () => {};
-      last = null;
+      setLook({ ...Looks.planOf(plan), ...more });
+      return { notice: $('notice').textContent, tone: $('stage').dataset.notice, speed: $('speed').querySelector('b').textContent };
     },
   };
 
+  fillSelect($('venue'), Object.values(Venues));
+  buildSettings();
   setVenue();
+  setLook(look);
   requestAnimationFrame(loop);
 })();
