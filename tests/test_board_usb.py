@@ -17,7 +17,7 @@ class FakePort:
         self.lines = []
 
     def write(self, data):
-        number = data.decode().split(" ")[0][1:]
+        number = data.decode().split("\n$")[1].split(" ")[0]
         self.lines = [make(number) for make in self.replies]
 
     def readline(self):
@@ -29,15 +29,19 @@ class BoardUsbTest(unittest.TestCase):
         self.assertEqual(board_usb.make_line("1 hello"), b"$1 hello*E648\n")
         reply = board_usb.parse_reply(b"$1 ok board=tail uptime_ms=1234 trim=-5*FC7E\r\n", 1)
         self.assertEqual(reply, (True, {"board": "tail", "uptime_ms": "1234", "trim": "-5"}))
-        reply = board_usb.parse_reply(b"$7 err code=unknown_command*11FB\r\n", 7)
+        reply = board_usb.parse_reply(b"$36 err code=unknown_command*00EE\r\n", 36)
         self.assertEqual(reply, (False, {"code": "unknown_command"}))
 
     def test_other_lines(self):
-        good = b"$7 err code=unknown_command*11FB"
-        for line in (b"", b"\n", b"$\n", b"I (99) tail: settings=ok\n", b"\xff\xfe\n", good[:-1]):
-            self.assertIsNone(board_usb.parse_reply(line, 7), line)
-        self.assertIsNone(board_usb.parse_reply(good.replace(b"unknown", b"unknowm"), 7))
-        self.assertIsNone(board_usb.parse_reply(good, 8))
+        good = b"$36 err code=unknown_command*00EE"
+        for line in (b"", b"\n", b"$\n", b"I (99) tail: settings=ok\n", b"$\xff*0000\n", good[:-1]):
+            self.assertIsNone(board_usb.parse_reply(line, 36), line)
+        self.assertIsNone(board_usb.parse_reply(good.replace(b"unknown", b"unknowm"), 36))
+        self.assertIsNone(board_usb.parse_reply(good, 37))
+
+    def test_after_broken_log(self):
+        reply = board_usb.parse_reply(b"E (812) task_wdt: The foll$1 ok board=tail*8846\r\n", 1)
+        self.assertEqual(reply, (True, {"board": "tail"}))
 
     def test_ask(self):
         port = FakePort(

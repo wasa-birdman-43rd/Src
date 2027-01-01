@@ -66,8 +66,8 @@ void test_length() {
     const std::string longest = with_crc("1 " + std::string(usb::kMaxLine - 8, 'a'));
     const std::string too_long = with_crc("1 " + std::string(usb::kMaxLine - 7, 'a'));
     check(longest.size() == usb::kMaxLine + 1 && !receive(reader, longest).empty(),
-          "256バイトの行を受け付ける");
-    check(receive(reader, too_long).empty(), "257バイトの行を捨てる");
+          "上限の長さの行を受け付ける");
+    check(receive(reader, too_long).empty(), "上限を1文字でも超えた行を捨てる");
     check(receive(reader, std::string(100'000, '$') + "\n$1 hello*E648\n") == "1:hello;",
           "長すぎる行の後も、次の要求を受け付ける");
 }
@@ -79,18 +79,20 @@ void test_reply() {
     reply.add("trim", -5);
     check(reply.finish() == "$1 ok board=tail uptime_ms=1234 trim=-5*FC7E\n", "応答を組み立てる");
 
-    usb::Reply failed(7, "err code=unknown_command");
-    check(failed.finish() == "$7 err code=unknown_command*11FB\n", "失敗の応答を組み立てる");
+    usb::Reply failed(36, "err code=unknown_command");
+    check(failed.finish() == "$36 err code=unknown_command*00EE\n", "失敗の応答を組み立てる");
 
     const std::string value(usb::kMaxLine - 13, 'a');  // "$1 ok"、" k="、CRCの13文字を引く
     usb::Reply longest(1, "ok");
     longest.add("k", value);
-    check(longest.finish().size() == usb::kMaxLine + 1, "256バイトの応答を送れる");
+    check(longest.finish().size() == usb::kMaxLine + 1, "上限の長さの応答を送れる");
     usb::Reply too_long(1, "ok");
     too_long.add("k", value + "a");
+    check(usb::Reply(too_long).finish() == "$1 err code=too_long*22C8\n",
+          "上限を1文字でも超えた応答は、失敗にする");
     too_long.add("x", 1);
     check(too_long.finish() == "$1 err code=too_long*22C8\n",
-          "入り切らない応答は、途中までを送らず、失敗にする");
+          "入り切らない項目の後に短い項目を足しても、失敗のままにする");
 }
 
 }  // namespace

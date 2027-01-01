@@ -15,7 +15,7 @@
 namespace usb {
 
 inline constexpr int kVersion = 1;            // 形式かコマンドの意味を変えたら増やす
-inline constexpr std::size_t kMaxLine = 256;  // 1行の長さ。改行を除く
+inline constexpr std::size_t kMaxLine = 512;  // 1行の長さ。改行を除く
 
 // CRC-16/CCITT-FALSE（多項式0x1021、初期値0xFFFF）。$ と * の間に対して計算する。
 inline std::uint16_t crc16(std::string_view text) {

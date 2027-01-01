@@ -56,7 +56,7 @@ pio device monitor -d firmware/tail       # ログを見る
 
 ### 基板の状態を読む
 
-USBでつないだ基板に、種類と版（`hello`）か、状態（`status`）を聞きます。読むだけで、設定や動作は変わりません。[pyserial](https://pypi.org/project/pyserial/) が必要です。ログ表示を開いていると同じポートを使えないので、先に閉じてください。
+USBでつないだ基板に、種類と版（`hello`）か、状態（`status`）を聞きます。読むだけで、設定や動作は変わりません。[pyserial](https://pypi.org/project/pyserial/) が必要です。ログ表示を開いていると同じポートを使えないので、先に閉じてください。ポート名は `python -m serial.tools.list_ports -v` で調べられます。
 
 ```sh
 pip install pyserial

@@ -19,9 +19,10 @@ def make_line(body):
 
 def parse_reply(line, number):
     """その番号への応答なら (成否, {キー: 値}) を返す。ログや、CRCが合わない行ならNoneを返す。"""
-    text = line.decode("ascii", "replace").strip()
-    body, star, crc = text[1:].rpartition("*")
-    if not text.startswith("$") or not star or make_line(body).decode()[-5:-1] != crc.upper():
+    # 改行の無いログの切れ端が前に付くことがあるので、最後の $ から後ろを読む。
+    _, dollar, text = line.decode("ascii", "ignore").strip().rpartition("$")
+    body, star, crc = text.rpartition("*")
+    if not dollar or not star or make_line(body).decode()[-5:-1] != crc.upper():
         return None
     answered, result, *pairs = body.split(" ")
     if answered != str(number):
@@ -33,7 +34,8 @@ def ask(port, command, timeout=2.0):
     """要求を送り、応答を待つ。timeout秒の間に届かなければ、TimeoutErrorを出す。"""
     number = time.time_ns() // 1_000_000 % 1_000_000  # 前の要求への応答と区別する
     port.timeout = 0.1
-    port.write(make_line(f"{number} {command}"))
+    # 前に送られて基板に残っている文字と混ざらないように、先に改行を送る。
+    port.write(b"\n" + make_line(f"{number} {command}"))
     received = b""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -53,8 +55,11 @@ def main():
     import serial
 
     # DTRとRTSは両方とも有効のまま開く。片方だけを切り替えると、基板が再起動することがある。
-    with serial.serial_for_url(sys.argv[1], baudrate=115200) as port:
-        ok, values = ask(port, sys.argv[2])
+    try:
+        with serial.serial_for_url(sys.argv[1], baudrate=115200, write_timeout=2) as port:
+            ok, values = ask(port, sys.argv[2])
+    except (serial.SerialException, TimeoutError) as error:
+        sys.exit(f"{sys.argv[1]} と通信できない: {error}")
     for key, value in values.items():
         print(f"{key}={value}")
     return 0 if ok else 1
