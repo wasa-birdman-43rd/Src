@@ -23,6 +23,9 @@ inline constexpr float kFullScale = 65536;
 inline constexpr float kMinHalfSpan = 0.20f * kFullScale;  // 仮。校正の中立から両端までの最小の幅
 inline constexpr float kNeutralBand = 0.10f;  // 仮。中立付近とみなす幅（片側の幅に対する割合）
 
+// 下の構造体か値の意味を変えたら、1増やす。前の版で保存した設定は使えなくなる。
+inline constexpr std::uint16_t kSettingsVersion = 1;
+
 // 校正で取り込んだ1点。
 struct Point {
     std::uint16_t wiper;  // 操縦桿の値
@@ -55,9 +58,6 @@ struct TrimSettings {
     std::uint16_t per_second;  // 長押しで1秒に変わる量
 };
 inline constexpr TrimSettings kDefaultTrim = {150, 2500};  // 仮
-
-// 下の構造体か値の意味を変えたら、1増やす。前の版で保存した設定は使えなくなる。
-inline constexpr std::uint16_t kSettingsVersion = 1;
 
 struct Settings {
     AxisSettings axis[kAxisCount];

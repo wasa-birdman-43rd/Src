@@ -39,7 +39,8 @@ struct Record {
 template <typename T>
 struct Loaded {
     T value;
-    bool only_copy;  // もう1組が使えない。操舵は続けてよいが、知らせて保存し直す
+    // もう1組が使えず、値は1つ前の設定かもしれない。操舵は続けてよいが、知らせる。
+    bool only_copy;
 };
 
 template <typename T, typename Storage>

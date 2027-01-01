@@ -15,7 +15,7 @@
 | `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
-| `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（RAM上の破損を見つける） |
+| `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（破損を見つける） |
 | `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
 | `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |

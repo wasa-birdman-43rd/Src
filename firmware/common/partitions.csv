@@ -1,5 +1,5 @@
-# フラッシュの区画。両基板で共通。
-# 設定の区画（cfg_a、cfg_b）の位置と大きさを変えると、保存済みの設定を失う。
+# ASCII only: PlatformIO fails to read non-ASCII text here on Japanese Windows.
+# cfg_a, cfg_b: tentative size. Moving or resizing them loses the saved settings.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 phy_init, data, phy,     0xf000,   0x1000
