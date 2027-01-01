@@ -319,7 +319,7 @@ void test_restart() {
     {
         World w = saved;
         RetainedState state;
-        w.retained.open(state);
+        if (!w.retained.open(state)) std::abort();
         state.position[kElevator] = 9801;
         w.retained.seal(state);
         Tail tail(w, true, kSettings, false);

@@ -44,7 +44,7 @@ class LineReader {
     }
 
   private:
-    char buffer_[kMaxLine + 1];
+    char buffer_[kMaxLine + 1] = {};
     std::size_t size_ = 0;
 };
 
@@ -114,7 +114,7 @@ class Reply {
     }
 
     std::uint32_t number_;
-    char line_[kMaxLine + 2];  // 改行と終端の分を足す
+    char line_[kMaxLine + 2] = {};  // 改行と終端の分を足す
     std::size_t size_ = 0;
     bool too_long_ = false;
 };

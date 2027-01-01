@@ -51,7 +51,7 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
     const TimeUs elapsed = std::clamp<TimeUs>(now - last_step_at_, 0, kMaxStepUs);
     last_step_at_ = now;
 
-    Settings settings;
+    Settings settings{};
     settings_corrupted_ = !settings_.open(settings) || (input.started && !input.settings_ok);
     for (int i = 0; i < kAxisCount; ++i) {
         Axis& axis = axes_[i];
@@ -79,7 +79,7 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
 }
 
 std::optional<StickFrame> StickSender::step(const core::Sealed<StickCommand>& latest, TimeUs now) {
-    StickCommand command;
+    StickCommand command{};
     if (!latest.open(command)) {
         if (received_) {  // 最初の指令が届く前は、壊れたとみなさない
             ++consecutive_corrupted_;
