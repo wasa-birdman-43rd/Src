@@ -27,6 +27,7 @@ NAMES = {
     "ERROR LED（赤）": "kLedError",
     "STAT LED": "kLedStat",
     "STAT LED（緑）": "kLedStat",
+    "TAIL_OK LED（緑）": "kLedTailOk",
     "デバッグ用UART TX": "kUart0Tx",
     "デバッグ用UART RX": "kUart0Rx",
     "SD_D3": "kSdD3",

@@ -1,0 +1,114 @@
+// Tailの操舵の判断。受けた指令と時刻から、サーボへ送る位置を決める。
+//
+// ESP-IDFとFreeRTOSに依存しない。操舵タスクだけから呼ぶ。
+// 動作の正本は、DocsのTail仕様 §13 と firmware_design.md §6。
+#pragma once
+
+#include <cstdint>
+#include <optional>
+
+#include "core/sealed.hpp"
+#include "logic/settings.hpp"
+
+namespace tail {
+
+using TimeUs = std::int64_t;  // 起動してからの時刻 [µs]
+
+// 「仮」の値は、実機で測ってから決める。
+inline constexpr TimeUs kCommandTimeoutUs = TimeUs{protocol::kTimeoutMs} * 1000;
+inline constexpr TimeUs kReturnUs = TimeUs{protocol::kReturnToTrimMs} * 1000;
+inline constexpr TimeUs kCatchUpFullTravelUs = 300'000;  // 仮。中立から遠い方の端まで動く時間
+inline constexpr TimeUs kTrimWaitUs = 300'000;           // 仮。トリムを待ってから推定するまで
+inline constexpr TimeUs kMaxStepUs = 20'000;    // 仮。周期が遅れても、1回に進める時間の上限
+inline constexpr int kTrimEstimateLimit = 100;  // 推定を発進時のトリムから離してよい量 [目盛り]
+
+// CANから取り出した後の指令。ペイロードの形は未凍結なので、ここでは決めない。
+struct StickCommand {
+    std::int16_t stick[kAxisCount];  // -10000〜+10000
+    bool valid[kAxisCount];          // Cockpitが付けた「軸が有効」のフラグ
+    std::uint16_t sequence;
+};
+
+struct TrimCommand {
+    std::int16_t trim[kAxisCount];  // -10000〜+10000
+};
+
+// 再起動で消えないRAMに置く値。
+struct RetainedState {
+    std::int16_t position[kAxisCount];  // 最後に送った位置
+    std::int16_t trim[kAxisCount];      // 最後に受けたトリム
+    std::int16_t position_valid;        // 0か1。詰め物を作らないためint16_tにする
+    std::int16_t trim_valid;            // 0か1
+};
+
+enum class AxisPhase : std::uint8_t {
+    kWaiting,    // 位置かトリムが分からない、または指令を待っている。何も送らない
+    kCatchUp,    // 変化率を制限しながら指令へ追いつく
+    kNormal,     // 指令のとおりに動かす
+    kReturning,  // トリムの位置へ戻している
+    kAtTrim,     // トリムの位置で待つ
+};
+
+enum class TrimSource : std::uint8_t { kUnknown, kEstimated, kRetained, kReceived };
+
+struct Output {
+    // 軸ごとの、サーボへ送る位置。値が無ければ何も送らない。
+    std::optional<std::int16_t> position[kAxisCount];
+    // RAM上の設定が壊れている。呼び出し側は、サーボへ送らずに再起動する。
+    bool restart_required = false;
+};
+
+class Steering {
+  public:
+    // retainedは、再起動で消えないRAMに置いた変数を渡す。
+    explicit Steering(core::Sealed<RetainedState>& retained) : retained_(retained) {}
+
+    // 起動時に1回呼ぶ。settingsがnulloptか不正なら、以後は何も送らない。
+    // use_retainedは、パニックか内蔵WDTによる再起動のときだけtrueにする。
+    void begin(const std::optional<Settings>& settings, bool use_retained, TimeUs now);
+
+    // サーボから読んだ位置。残したRAMから位置が分からないときだけ使う。
+    void on_measured_position(int axis, int position);
+
+    // 受けた指令。使わずに捨てたらfalseを返す。
+    bool on_stick(const StickCommand& command, TimeUs received_at);
+    bool on_trim(const TrimCommand& command);
+
+    // 操舵の周期ごとに呼ぶ。
+    Output step(TimeUs now);
+
+    bool inhibited() const { return inhibited_; }
+    bool needs_position(int axis) const { return !inhibited_ && !axes_[axis].position_known; }
+    AxisPhase phase(int axis) const { return axes_[axis].phase; }
+    TrimSource trim_source() const { return trim_source_; }
+    std::int16_t trim(int axis) const { return trim_[axis]; }
+
+  private:
+    struct Axis {
+        AxisPhase phase = AxisPhase::kWaiting;
+        float position = 0;  // 最後に送った位置。丸める前の値
+        bool position_known = false;
+        TimeUs return_remaining = 0;
+    };
+
+    void load_retained(const Settings& settings);
+    void save_retained();
+    void estimate_trim_if_needed(const Settings& settings, bool fresh, TimeUs now);
+    void step_axis(const AxisSettings& s, int index, bool fresh, TimeUs elapsed);
+
+    core::Sealed<RetainedState>& retained_;
+    core::Sealed<Settings> settings_{};
+    bool inhibited_ = true;
+
+    Axis axes_[kAxisCount];
+    std::int16_t trim_[kAxisCount] = {};
+    TrimSource trim_source_ = TrimSource::kUnknown;
+
+    StickCommand command_{};
+    bool command_received_ = false;
+    TimeUs last_command_at_ = 0;  // 起動直後は起動した時刻。途絶の判定に使う
+    std::optional<TimeUs> waiting_trim_since_;
+    TimeUs last_step_at_ = 0;
+};
+
+}  // namespace tail

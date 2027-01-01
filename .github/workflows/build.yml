@@ -1,20 +1,26 @@
-# 実機向けのビルド。時間がかかるので、ファームウェアに関係する変更だけで実行する。
+# 実機向けのビルドと、書込みパッケージの作成。時間がかかるので、関係する変更だけで実行する。
 name: Build
 
 on:
   push:
     branches: [main]
-    paths: ["firmware/**", ".github/workflows/build.yml"]
+    paths: &paths ["firmware/**", "tools/package.py", ".github/workflows/build.yml"]
   pull_request:
-    paths: ["firmware/**", ".github/workflows/build.yml"]
+    paths: *paths
   workflow_dispatch:
+  workflow_call: # release.yml から使う
+    inputs:
+      release:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
+# PRは最新の変更だけを調べる。mainとリリースは途中で止めない。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -39,16 +45,18 @@ jobs:
           key: pio-${{ matrix.board }}-${{ hashFiles(format('firmware/{0}/platformio.ini', matrix.board), format('firmware/{0}/sdkconfig.defaults', matrix.board)) }}
       - run: pip install --quiet platformio==6.2.0
       - run: pio run -d firmware/${{ matrix.board }}
-      - name: 書込み用のファイルを保存
+      - name: 書込みパッケージ
+        env:
+          BOARD: ${{ matrix.board }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -o pipefail
+          python3 tools/package.py "$BOARD" "$(git rev-parse HEAD)" ${RELEASE:+"$RELEASE"} | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: パッケージを保存
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.board }}-${{ github.sha }}
-          path: |
-            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/bootloader.bin
-            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/partitions.bin
-            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/firmware.bin
-            firmware/${{ matrix.board }}/.pio/build/${{ matrix.board }}/firmware.elf
-          include-hidden-files: true # .pio は隠しフォルダ扱いになる
+          name: firmware-${{ matrix.board }}
+          path: dist/
           if-no-files-found: error
           retention-days: 90
