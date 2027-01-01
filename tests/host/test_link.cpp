@@ -53,23 +53,21 @@ struct Aircraft {
 
     void start_cockpit() {
         cockpit = std::make_unique<rig::Cockpit>(rig::make_settings(), cockpit_warm, now);
-        cockpit->now = now;
         for (int i = 0; i < kAxisCount; ++i) cockpit->stick[i] = Joystick(position[i]);
         cockpit->each_send = [this](const std::optional<cockpit::StickFrame>& f) {
             if (f) {
                 send([this, f = *f] {
                     if (!tail) return;
-                    tail->on_stick({{f.stick[0], f.stick[1]}, {f.valid[0], f.valid[1]}, f.sequence},
-                                   now);
+                    (void)tail->on_stick(
+                        {{f.stick[0], f.stick[1]}, {f.valid[0], f.valid[1]}, f.sequence}, now);
                 });
             }
             if (trim_value) {
                 send([this, t = *trim_value] {
-                    if (tail) tail->on_trim({{0, t}});
+                    if (tail) (void)tail->on_trim({{0, t}});
                 });
             }
         };
-        trim = {};
         trim.begin(cockpit::kDefaultTrim, now);
         trim_value.reset();
     }
@@ -106,7 +104,7 @@ struct Aircraft {
             const std::int16_t value =
                 valid ? tail->trim(kElevator) : kTailSettings.axis[kElevator].launch_trim;
             send([this, value] {
-                if (cockpit) trim.on_readback(value, true);
+                if (cockpit) (void)trim.on_readback(value, true);
             });
         }
         while (!wire.empty() && wire.front().at <= now) {

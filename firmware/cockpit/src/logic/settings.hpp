@@ -96,8 +96,7 @@ inline float stick_deflection(const AxisSettings& s, float code) {
 // その操縦桿の位置で、正常なら出るはずのRTNの値。校正の3点の間を直線でつなぐ。
 inline float expected_rtn(const AxisSettings& s, float code) {
     const Point& end = code >= s.center.wiper ? s.high : s.low;
-    const float ratio = (code - s.center.wiper) / (end.wiper - s.center.wiper);
-    return s.center.rtn + std::clamp(ratio, 0.0f, 1.0f) * (end.rtn - s.center.rtn);
+    return s.center.rtn + std::abs(stick_deflection(s, code)) * (end.rtn - s.center.rtn);
 }
 
 // 操舵感を加えた指令（平滑化の前）。Docsの maintenance_tool.md §7.4。

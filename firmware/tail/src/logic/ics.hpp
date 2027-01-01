@@ -14,7 +14,7 @@
 namespace tail::ics {
 
 // 7ビットずつに分けた位置をつなぐ。範囲外なら、nulloptを返す（p.14）。
-inline std::optional<int> join_position(std::uint8_t high, std::uint8_t low) {
+[[nodiscard]] inline std::optional<int> join_position(std::uint8_t high, std::uint8_t low) {
     const int position = high << 7 | low;
     if (high > 0x7F || low > 0x7F || position < kIcsMin || position > kIcsMax) return std::nullopt;
     return position;
@@ -23,7 +23,7 @@ inline std::optional<int> join_position(std::uint8_t high, std::uint8_t low) {
 // サーボを動かす。返信に入っている、今の位置を返す。
 // 範囲外の位置は送らない。0を送るとサーボが脱力する（p.13）ので、初期化を忘れた値もここで止める。
 template <typename Bus>
-std::optional<int> move(Bus& bus, int id, int position) {
+[[nodiscard]] std::optional<int> move(Bus& bus, int id, int position) {
     if (position < kIcsMin || position > kIcsMax) return std::nullopt;
     const std::array<std::uint8_t, 3> command = {static_cast<std::uint8_t>(0x80 | id),
                                                  static_cast<std::uint8_t>(position >> 7),
@@ -36,7 +36,7 @@ std::optional<int> move(Bus& bus, int id, int position) {
 
 // サーボを動かさずに、今の位置を読む（ICS3.6だけ。p.16）。
 template <typename Bus>
-std::optional<int> measure(Bus& bus, int id) {
+[[nodiscard]] std::optional<int> measure(Bus& bus, int id) {
     constexpr std::uint8_t kPosition = 0x05;
     const std::array<std::uint8_t, 2> command = {static_cast<std::uint8_t>(0xA0 | id), kPosition};
     std::array<std::uint8_t, 4> reply{};

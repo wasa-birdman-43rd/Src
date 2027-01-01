@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <utility>
 
 #include "check.hpp"
@@ -64,9 +63,9 @@ struct Tail {
             if (++ticks % 2 == 0) {
                 if (cockpit.alive) {
                     ++cockpit.stick.sequence;
-                    steering.on_stick(cockpit.stick, world.now);
+                    (void)steering.on_stick(cockpit.stick, world.now);
                 }
-                if (cockpit.alive && cockpit.trim_alive) steering.on_trim(cockpit.trim);
+                if (cockpit.alive && cockpit.trim_alive) (void)steering.on_trim(cockpit.trim);
             }
             const Output output = steering.step(world.now);
             restart_required |= output.restart_required;
@@ -133,13 +132,19 @@ void test_settings() {
         return !is_valid(s);
     };
     check(rejects([](AxisSettings& s) { s.center = s.upper; }) &&
+              rejects([](AxisSettings& s) { s.center = s.lower; }) &&
               rejects([](AxisSettings& s) { s.lower = 3499; }) &&
               rejects([](AxisSettings& s) { s.upper = 11501; }) &&
               rejects([](AxisSettings& s) { s.direction = 0; }) &&
+              rejects([](AxisSettings& s) { s.direction = 2; }) &&
               rejects([](AxisSettings& s) { s.stick_plus = 0; }) &&
               rejects([](AxisSettings& s) { s.stick_minus = -1; }) &&
               rejects([](AxisSettings& s) { s.trim_range = -1; }) &&
-              rejects([](AxisSettings& s) { s.launch_trim = 10001; }),
+              rejects([](AxisSettings& s) { s.stick_plus = 8001; }) &&
+              rejects([](AxisSettings& s) { s.stick_minus = 8001; }) &&
+              rejects([](AxisSettings& s) { s.trim_range = 8001; }) &&
+              rejects([](AxisSettings& s) { s.launch_trim = 10001; }) &&
+              rejects([](AxisSettings& s) { s.launch_trim = -10001; }),
           "誤った設定を断る");
 
     World world;
@@ -168,19 +173,12 @@ void test_crc() {
     check(found, "どの1ビットが変わっても見つける");
 }
 
-// Steeringの中にある設定を探して、1ビット変える。
 void test_corrupted_settings() {
     World world;
     Cockpit cockpit;
     Tail tail(world, false);
     tail.run(cockpit, 1'000'000);
-    auto* bytes = reinterpret_cast<unsigned char*>(&tail.steering);
-    bool changed = false;
-    for (std::size_t i = 0; i + sizeof(kSettings) <= sizeof(tail.steering) && !changed; ++i) {
-        if (std::memcmp(bytes + i, &kSettings, sizeof(kSettings)) != 0) continue;
-        bytes[i] ^= 1;
-        changed = true;
-    }
+    const bool changed = corrupt(tail.steering, kSettings);
     tail.sent = false;
     tail.run(cockpit, kPeriod);
     check(changed && tail.restart_required && !tail.sent,
@@ -197,6 +195,14 @@ void test_normal_and_timeout() {
     tail.run(cockpit, 1'000'000);
     check(tail.both(AxisPhase::kNormal) && at(world, 7500, 7740) && tail.moved_gently(),
           "電源投入の後、変化率を制限して指令に追いつく");
+
+    World outside;  // 整備モードで、上下限の外へ動かした後
+    outside.servo[0] = 5000;
+    outside.servo[1] = 11000;
+    Tail from_outside(outside, false);
+    from_outside.run(cockpit, 2'000'000);
+    check(at(outside, 7500, 7740) && from_outside.moved_gently(),
+          "上下限の外から始まっても、変化率を制限して中へ戻る");
 
     cockpit.stick.stick[kRudder] = 10000;
     cockpit.stick.stick[kElevator] = -10000;
@@ -252,10 +258,12 @@ void test_rejected_commands() {
     World world;
     Steering steering(world.retained);
     steering.begin(kSettings, false, 0);
-    StickCommand stick{{0, 0}, {true, true}, 5};
+    StickCommand stick{{0, 0}, {true, true}, 0};
     check(steering.on_stick(stick, 0) && !steering.on_stick(stick, 0), "同じ番号の指令を捨てる");
+    stick.sequence = 5;
+    const bool newer = steering.on_stick(stick, 0);
     stick.sequence = 0;
-    check(steering.on_stick(stick, 0), "番号が戻っても受け入れる");
+    check(newer && steering.on_stick(stick, 0), "番号が戻っても受け入れる");
     stick = {{10001, 0}, {true, true}, 1};
     check(!steering.on_stick(stick, 0) && !steering.on_trim({{0, -10001}}), "範囲外の指令を捨てる");
 
@@ -264,9 +272,9 @@ void test_rejected_commands() {
     Steering tail(frozen.retained);
     tail.begin(kSettings, false, 0);
     for (int i = 0; i < kAxisCount; ++i) tail.on_servo_reply(i, frozen.servo[i]);
-    tail.on_trim({{0, 0}});
+    (void)tail.on_trim({{0, 0}});
     for (TimeUs now = 0; now <= 400'000; now += kPeriod) {
-        tail.on_stick({{0, 0}, {true, true}, 7}, now);
+        (void)tail.on_stick({{0, 0}, {true, true}, 7}, now);
         tail.step(now);
     }
     check(tail.phase(kRudder) == AxisPhase::kReturning, "番号が進まない指令では、途絶を防げない");
@@ -335,23 +343,30 @@ void test_restart() {
         check(!tail.sent && tail.steering.needs_position(kRudder),
               "残した値が壊れていて位置も読めなければ、何も送らない");
     }
-    {
+    const auto restarted_with = [&saved](auto change) {
         World w = saved;
         RetainedState state;
         if (!w.retained.open(state)) std::abort();
-        state.position[kElevator] = 9801;
+        change(state);
         w.retained.seal(state);
-        Tail tail(w, true, kSettings, false);
-        check(tail.steering.needs_position(kElevator) &&
-                  tail.steering.trim_source() == TrimSource::kRetained,
-              "残した位置が上下限の外なら、位置だけを捨てる");
-    }
+        const Tail tail(w, true, kSettings, false);
+        return std::pair(tail.steering.needs_position(kElevator), tail.steering.trim_source());
+    };
+    const std::pair no_position(true, TrimSource::kRetained), no_trim(false, TrimSource::kUnknown);
+    check(restarted_with([](RetainedState& s) { s.position[kElevator] = 9801; }) == no_position &&
+              restarted_with([](RetainedState& s) { s.position[kElevator] = 5999; }) == no_position,
+          "残した位置が上下限の外なら、位置だけを捨てる");
+    check(restarted_with([](RetainedState& s) { s.trim[kElevator] = 10001; }) == no_trim,
+          "残したトリムが範囲外なら、トリムだけを捨てる");
     {
         World w = saved;
         Tail tail(w, false, kSettings, false);
         check(tail.steering.needs_position(kRudder) &&
                   tail.steering.trim_source() == TrimSource::kUnknown,
               "電源投入では、残した値を使わない");
+        Tail again(w, true, kSettings, false);
+        check(again.steering.needs_position(kRudder),
+              "使わなかった古い値は、次の再起動でも使わない");
     }
 }
 
@@ -362,8 +377,9 @@ void test_servo_reply() {
         cockpit.alive = false;
         Tail tail(world, false);
         tail.run(cockpit, 1'000'000);
-        RetainedState state;
-        check(!tail.sent && world.retained.open(state) && state.position_valid == 0,
+        World next = world;
+        const Tail again(next, true, kSettings, false);
+        check(!tail.sent && again.steering.needs_position(kRudder),
               "読んだだけの位置は、再起動の後に使わない");
         world.servo[kRudder] = 6900;
         world.servo[kElevator] = 8600;
@@ -419,6 +435,16 @@ void test_servo_reply() {
         tail.run(cockpit, 1'000'000);
         check(at(world, 8500, 8000) && tail.moved_gently(),
               "サーボの電源が戻ったら、そのときの位置から制限して動く");
+
+        world.servo_powered[kElevator] = false;
+        cockpit.alive = false;
+        tail.run(cockpit, 900'000);  // 戻す時間の残りは、約0.1 s
+        world.servo[kElevator] = 6500;
+        world.servo_powered[kElevator] = true;
+        tail.forget_steps();
+        tail.run(cockpit, 1'000'000);
+        check(at(world, 7500, 8000) && tail.moved_gently(),
+              "途絶でトリムへ戻す途中に電源が戻っても、制限して動く");
     }
 }
 
@@ -433,6 +459,8 @@ void test_trim_estimate() {
         Tail tail(world, false);
         tail.run(cockpit, 280'000);
         if (tail.sent) return -1;
+        tail.run(cockpit, 60'000);
+        if (!tail.sent) return -1;
         tail.run(cockpit, 1'000'000);
         if (!tail.moved_gently() || tail.steering.trim_source() != TrimSource::kEstimated)
             return -1;
@@ -443,6 +471,87 @@ void test_trim_estimate() {
     check(std::abs(elevator_after(180) - 180) <= 1, "0.3 s待ち、位置からトリムを推定する");
     check(std::abs(elevator_after(900) - 230) <= 1 && std::abs(elevator_after(-500) - 30) <= 1,
           "推定を、発進時のトリムの±100目盛りに収める");
+
+    {
+        World world;
+        world.servo_powered[kRudder] = false;
+        Cockpit cockpit;
+        cockpit.trim_alive = false;
+        Tail tail(world, false, kSettings, false);
+        tail.can_read_servo = true;
+        cockpit.stick.stick[kElevator] = 5000;
+        tail.run(cockpit, 280'000);
+        const bool waited = !tail.sent;
+        tail.run(cockpit, 1'000'000);
+        check(waited && std::abs(world.servo[1] - (8000 - 200 - 30)) <= 1 &&
+                  tail.steering.phase(kRudder) == AxisPhase::kWaiting,
+              "片方のサーボが起動時から無応答でも、もう片方は動かす");
+        world.servo[kRudder] = 6900;
+        world.servo_powered[kRudder] = true;
+        tail.forget_steps();
+        tail.run(cockpit, 1'000'000);
+        check(std::abs(world.servo[kRudder] - 7500) <= 1 && tail.moved_gently(),
+              "無応答だったサーボも、返信が来れば、発進時のトリムへ制限して動く");
+    }
+
+    {
+        // エレベーターが無応答なら、位置が分からないので、発進時のトリムをそのまま使う。
+        World world;
+        world.servo_powered[kElevator] = false;
+        Cockpit cockpit;
+        cockpit.trim_alive = false;
+        Tail tail(world, false, kSettings, false);
+        tail.can_read_servo = true;
+        tail.run(cockpit, 1'000'000);
+        check(tail.steering.trim(kElevator) == 1000, "位置が分からない軸は、発進時のトリムを使う");
+    }
+    {
+        World world;
+        world.servo[kElevator] = 8000 - 180;
+        Steering steering(world.retained);
+        steering.begin(kSettings, false, 0);
+        TimeUs now = 0;
+        std::uint16_t sequence = 0;
+        const auto run = [&](int periods, bool valid) {
+            bool sent = false;
+            for (int i = 0; i < periods; ++i) {
+                now += kPeriod;
+                (void)steering.on_stick({{0, 10000}, {true, valid}, ++sequence}, now);
+                const Output output = steering.step(now);
+                sent |= output.position[kRudder] || output.position[kElevator];
+            }
+            return sent;
+        };
+        const bool quiet = !run(50, false);  // サーボの電源が入るのを待つ間は、通信しない
+        for (int i = 0; i < kAxisCount; ++i) steering.on_servo_reply(i, world.servo[i]);
+        run(1, false);
+        check(quiet && std::abs(steering.trim(kElevator) - 180 * 10000 / 1300) <= 1,
+              "サーボの位置を読むまで推定を待ち、無効な軸の指令は推定に使わない");
+    }
+    {
+        Settings settings = kSettings;
+        settings.axis[kElevator].trim_range = 20;
+        settings.axis[kElevator].launch_trim = 10000;
+        World world;
+        world.servo[kElevator] = 7000;
+        Cockpit cockpit;
+        cockpit.trim_alive = false;
+        Tail tail(world, false, settings);
+        tail.run(cockpit, 1'000'000);
+        check(tail.steering.trim(kElevator) == 10000, "推定したトリムも、±10000に収める");
+    }
+    {
+        World world;
+        Cockpit cockpit;
+        cockpit.trim_alive = false;
+        Tail tail(world, false);
+        tail.run(cockpit, 20'000);  // 指令が1つだけ届く
+        cockpit.alive = false;
+        tail.run(cockpit, 1'000'000);
+        cockpit.alive = true;
+        tail.run(cockpit, 280'000);
+        check(!tail.sent, "指令が途切れたら、トリムを待つ時間を数え直す");
+    }
 
     World world;
     Cockpit cockpit;

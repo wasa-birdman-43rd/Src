@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "core/sealed.hpp"
 #include "settings.hpp"
@@ -89,8 +90,7 @@ class InputMonitor {
   private:
     struct Axis {
         NoiseFilter filter;
-        bool has_reference = false;  // 一度でも正常な値が来たか
-        float reference = 0;         // 最後の正常な値（フィルタの前）
+        std::optional<float> reference;  // 最後の正常な値（フィルタの前）
         TimeUs reference_at = 0;
         float history[kHoldSamples] = {};  // 出した値。次に上書きする場所が最も古い
         int next = 0;
@@ -109,7 +109,7 @@ class InputMonitor {
 
     bool adc_candidate_ = false;
     int adc_clean_samples_ = 0;
-    int consecutive_bad_ = 0;
+    std::uint32_t consecutive_bad_ = 0;
     std::uint8_t bad_counts_[100] = {};  // 直近100 msの、1周期ごとの異常なフレームの数
     int bad_next_ = 0;
     int bad_total_ = 0;

@@ -5,6 +5,7 @@
 //   応答: $<番号> ok キー=値 ...*<CRC16>   失敗なら $<番号> err code=<種類>*<CRC16>
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -33,7 +34,7 @@ inline std::uint16_t crc16(std::string_view text) {
 class LineReader {
   public:
     // 改行が来たら、それまでの1行を返す。次に呼ぶまで使える。長すぎる行は空にして返す。
-    std::optional<std::string_view> push(char c) {
+    [[nodiscard]] std::optional<std::string_view> push(char c) {
         if (c != '\n') {
             if (size_ <= kMaxLine) buffer_[size_++] = c;
             return std::nullopt;
@@ -49,12 +50,35 @@ class LineReader {
 };
 
 struct Request {
-    std::uint32_t number;      // 応答に同じ番号を付ける
-    std::string_view command;  // 元の行を指す
+    std::uint32_t number;        // 応答に同じ番号を付ける
+    std::string_view command;    // 元の行を指す
+    std::string_view arguments;  // 「キー=値」を空白でつないだもの。元の行を指す
+
+    // キーの値。無ければ空を返す。
+    std::string_view text(std::string_view key) const {
+        std::string_view rest = arguments;
+        while (!rest.empty()) {
+            const std::string_view pair = rest.substr(0, rest.find(' '));
+            if (pair.size() > key.size() && pair.starts_with(key) && pair[key.size()] == '=') {
+                return pair.substr(key.size() + 1);
+            }
+            rest.remove_prefix(std::min(pair.size() + 1, rest.size()));
+        }
+        return {};
+    }
+
+    // 整数でなければ、nulloptを返す。
+    [[nodiscard]] std::optional<int> number_of(std::string_view key) const {
+        const std::string_view value = text(key);
+        int result = 0;
+        const auto read = std::from_chars(value.data(), value.data() + value.size(), result);
+        if (read.ec != std::errc{} || read.ptr != value.data() + value.size()) return std::nullopt;
+        return result;
+    }
 };
 
 // 要求でない行（ログなど）と、CRCが合わない行には、nulloptを返す。
-inline std::optional<Request> parse_request(std::string_view line) {
+[[nodiscard]] inline std::optional<Request> parse_request(std::string_view line) {
     if (line.size() < 6 || line.front() != '$' || line[line.size() - 5] != '*') return std::nullopt;
     const std::string_view body = line.substr(1, line.size() - 6);
 
@@ -69,7 +93,9 @@ inline std::optional<Request> parse_request(std::string_view line) {
     if (number_read.ec != std::errc{} || number_read.ptr == body_end || *number_read.ptr != ' ') {
         return std::nullopt;
     }
-    request.command = std::string_view(number_read.ptr + 1, body_end);
+    const std::string_view rest(number_read.ptr + 1, body_end);
+    request.command = rest.substr(0, rest.find(' '));
+    request.arguments = rest.substr(std::min(request.command.size() + 1, rest.size()));
     return request;
 }
 

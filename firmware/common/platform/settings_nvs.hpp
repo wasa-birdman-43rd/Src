@@ -12,9 +12,9 @@ namespace platform {
 class SettingsNvs {
   public:
     // 大きさが違うときも、読めなかったとみなす。
-    bool read(int slot, void* data, std::size_t size) {
+    [[nodiscard]] bool read(int slot, void* data, std::size_t size) {
         if (nvs_flash_init_partition(kPartition[slot]) != ESP_OK) return false;
-        nvs_handle_t handle;
+        nvs_handle_t handle = 0;
         if (nvs_open_from_partition(kPartition[slot], kName, NVS_READONLY, &handle) != ESP_OK) {
             return false;
         }
@@ -25,13 +25,13 @@ class SettingsNvs {
     }
 
     // 保存し直すときにだけ呼ぶ。壊れて初期化できない区画は、ここで消去する（2026-12-31決定）。
-    bool write(int slot, const void* data, std::size_t size) {
+    [[nodiscard]] bool write(int slot, const void* data, std::size_t size) {
         if (nvs_flash_init_partition(kPartition[slot]) != ESP_OK &&
             (nvs_flash_erase_partition(kPartition[slot]) != ESP_OK ||
              nvs_flash_init_partition(kPartition[slot]) != ESP_OK)) {
             return false;
         }
-        nvs_handle_t handle;
+        nvs_handle_t handle = 0;
         if (nvs_open_from_partition(kPartition[slot], kName, NVS_READWRITE, &handle) != ESP_OK) {
             return false;
         }

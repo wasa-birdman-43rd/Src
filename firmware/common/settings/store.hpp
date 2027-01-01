@@ -44,9 +44,9 @@ struct Loaded {
 };
 
 template <typename T, typename Storage>
-std::optional<Record<T>> read_slot(Storage& storage, const Owner& owner, int slot) {
+[[nodiscard]] std::optional<Record<T>> read_slot(Storage& storage, const Owner& owner, int slot) {
     core::Sealed<Record<T>> stored{};
-    Record<T> record;
+    Record<T> record{};
     if (!storage.read(slot, &stored, sizeof(stored)) || !stored.open(record)) return std::nullopt;
     if (record.owner != owner) return std::nullopt;
     return record;
@@ -69,7 +69,7 @@ Slots<T> read_slots(Storage& storage, const Owner& owner) {
 
 // 2組とも使えないときは、nulloptを返す。呼ぶ側は、既定値で代用せず、操舵を始めない。
 template <typename T, typename Storage>
-std::optional<Loaded<T>> load(Storage& storage, const Owner& owner) {
+[[nodiscard]] std::optional<Loaded<T>> load(Storage& storage, const Owner& owner) {
     const Slots<T> slots = read_slots<T>(storage, owner);
     if (slots.newest < 0) return std::nullopt;
     return Loaded<T>{slots.record[slots.newest]->value, !slots.record[0] || !slots.record[1]};

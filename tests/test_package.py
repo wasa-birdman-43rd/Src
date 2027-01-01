@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """書込みパッケージの検査を、架空のビルド結果で確かめる。"""
 
+import hashlib
 import json
 import struct
 import sys
@@ -56,15 +57,26 @@ class PackageTest(unittest.TestCase):
             names, ["bootloader.bin", "firmware.bin", "manifest.json", "partitions.bin"]
         )
         self.assertEqual(out, ["tail-v0.1.0.elf", "tail-v0.1.0.zip"])
-        self.assertEqual((manifest["board"], manifest["commit"]), ("tail", COMMIT))
-        self.assertEqual([f["offset"] for f in manifest["files"]], ["0x0", "0x8000", "0x10000"])
-        self.assertGreaterEqual(manifest["settings_version"], 1)
+        files = [(0x0, bytes(0x5000)), (0x8000, table()), (0x10000, app())]
+        self.assertEqual(
+            manifest["files"],
+            [
+                {"name": name, "offset": hex(offset), "sha256": hashlib.sha256(data).hexdigest()}
+                for name, (offset, data) in zip(package.OFFSETS, files)
+            ],
+        )
+        self.assertEqual(
+            (manifest["board"], manifest["commit"], manifest["release"]), ("tail", COMMIT, "v0.1.0")
+        )
+        self.assertEqual(manifest["settings_version"], package.read_settings_version("tail"))
 
     def test_rejects(self):
         cases = {
             "別の基板": {"firmware": app(project="cockpit")},
             "コミットしていない変更": {"firmware": app(version=COMMIT[:7] + "-dirty")},
             "古いビルド": {"firmware": app(version="fedcba9")},
+            "版が空": {"firmware": app(version="")},
+            "イメージでない": {"firmware": b"\0" + app()[1:]},
             "別のチップ": {"firmware": app(chip=0)},
             "区画に入らない": {"partitions": table(app_size=0x800)},
             "アプリの位置": {"partitions": table(app_offset=0x20000)},

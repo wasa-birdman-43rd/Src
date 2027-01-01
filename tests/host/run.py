@@ -23,6 +23,7 @@ SANITIZE = [] if os.name == "nt" else ["-fsanitize=address,undefined", "-fno-san
 LOGIC_TESTS = [
     ("Tailの操舵の判断", "test_tail_steering.cpp", ["tail"]),
     ("サーボとの通信", "test_ics.cpp", ["tail"]),
+    ("整備モード", "test_maintenance.cpp", ["tail"]),
     ("Cockpitの操舵の判断", "test_cockpit_steering.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),

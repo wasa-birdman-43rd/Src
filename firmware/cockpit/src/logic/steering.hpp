@@ -69,7 +69,8 @@ struct StickFrame {
 class StickSender {
   public:
     // 送るものが無ければnulloptを返す。呼び出し側は、その周期の0x020を送らない。
-    std::optional<StickFrame> step(const core::Sealed<StickCommand>& latest, TimeUs now);
+    [[nodiscard]] std::optional<StickFrame> step(const core::Sealed<StickCommand>& latest,
+                                                 TimeUs now);
 
     // trueなら、内蔵WDTへの報告とWDIの反転を止めて再起動させる（2026-12-31決定）。
     bool restart_required() const { return consecutive_corrupted_ >= kMaxCorruptedCommands; }

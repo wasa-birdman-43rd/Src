@@ -1,18 +1,9 @@
 // 起動直後のGPIOの状態と、外部ウォッチドッグへの信号を、PC上の代用ドライバで確かめる。
-#include <cstdio>
-
 #include "board/external_watchdog.hpp"
 #include "board/safe_state.hpp"
-#include "protocol/can_messages.hpp"
+#include "check.hpp"
 
 namespace {
-
-int failures = 0;
-
-void check(bool ok, const char* what) {
-    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    if (!ok) ++failures;
-}
 
 // 一度も逆のレベルを出さずに、指定したレベルで駆動しているか。
 bool driven_only(int gpio, bool level) {
@@ -49,7 +40,7 @@ int wdi() {
 void test_external_watchdog(bool floating_level) {
     board::enter_safe_state();
     fake::pins[board::pin::kWdi].input = floating_level;
-    board::Beats<2> beats{};
+    std::array<std::uint32_t, 2> beats{};
     board::ExternalWatchdog<2> watchdog;
 
     watchdog.update(beats);

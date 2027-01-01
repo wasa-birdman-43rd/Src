@@ -125,19 +125,16 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
     const int rtn_frame = index == kRudder ? kRudderRtn : kElevatorRtn;
     const float value = cycle.code[wiper_frame];
 
-    InputFault fault = InputFault::kNone;
-    if (adc_disturbed) {
-        fault = InputFault::kAdc;
-    } else if (is_bad(cycle, wiper_frame) || is_bad(cycle, rtn_frame)) {
+    if (!adc_disturbed && (is_bad(cycle, wiper_frame) || is_bad(cycle, rtn_frame))) {
         return;  // 前の値を使う。正常とも異常とも数えない
-    } else {
-        fault = check_position(s, value, cycle.code[rtn_frame]);
-        if (fault == InputFault::kNone && axis.has_reference) {
-            // 異常が続く間は経過時間が延び、許す差も広がる。操作中の雑音から戻るため。
-            const TimeUs elapsed = std::max(now - axis.reference_at, kSamplePeriodUs);
-            const float limit = kMaxRatePerSecond * half_span(s) * elapsed / 1'000'000;
-            if (std::abs(value - axis.reference) > limit) fault = InputFault::kJump;
-        }
+    }
+    InputFault fault =
+        adc_disturbed ? InputFault::kAdc : check_position(s, value, cycle.code[rtn_frame]);
+    if (fault == InputFault::kNone && axis.reference) {
+        // 異常が続く間は経過時間が延び、許す差も広がる。操作中の雑音から戻るため。
+        const TimeUs elapsed = std::max(now - axis.reference_at, kSamplePeriodUs);
+        const float limit = kMaxRatePerSecond * half_span(s) * elapsed / 1'000'000;
+        if (std::abs(value - *axis.reference) > limit) fault = InputFault::kJump;
     }
 
     if (fault != InputFault::kNone) {
@@ -154,7 +151,6 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
 
     // 候補の間も、正常な値が来るたびに比べる基準を進める。進めないと許す差が広がり続け、
     // 切れたりつながったりする線の跳びを、正常と数えてしまう。
-    axis.has_reference = true;
     axis.reference = value;
     axis.reference_at = now;
 
@@ -165,7 +161,6 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
         std::fill(std::begin(axis.history), std::end(axis.history), value);
         out.candidate = false;
         out.fault = InputFault::kNone;
-        axis.normal_samples = 0;
     }
     adopt(s, index, value);
 }
