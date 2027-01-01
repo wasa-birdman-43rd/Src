@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const Venues = require('../web/venues.js');
 const Sample = require('../web/mesh-sample.js');
 const { Mesh, Forecast, sound } = require('../web/mesh.js');
+const { near } = require('./helpers.js');
 
-const near = (a, b, e, name = '') => assert.ok(Math.abs(a - b) <= e, `${name} ${a} と ${b}`);
 const box = { lat: [35, 35.05], lon: [136, 136.125] }; // 2 × 3点
 // APIの返事の形をまねる。(k番目の点, i時間目) → [風速, 吹いてくる向き]
 const reply = (fn, more = {}) => {

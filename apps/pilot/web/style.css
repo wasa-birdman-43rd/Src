@@ -85,6 +85,28 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #stage[data-layout="number"] > *, #stage[data-layout="number"]::after { --u: min(1cqw, 0.46cqh); }
 #stage[data-layout="number"] #tiles { grid-template-columns: minmax(0, 1fr); }
 
+/* 速度を一番大きく：上から速度、高度、地図。受信と記録の欄は無く、外れたときだけ、速度の枠、高度の▼、地図の上の帯が変わる */
+#stage[data-layout="speed"] { grid-template: minmax(0, 53fr) minmax(0, 47fr) / minmax(0, 1fr); grid-template-areas: "tiles" "map"; }
+#stage[data-layout="speed"] > *, #stage[data-layout="speed"]::after { --u: min(1cqw, 0.48cqh); }
+#stage[data-layout="speed"] #tiles { grid-template: minmax(0, 37fr) minmax(0, 16fr) / minmax(0, 1fr); }
+#stage[data-layout="speed"][data-alt="0"] #tiles { grid-template-rows: minmax(0, 1fr); }
+#stage[data-layout="speed"] #strip { display: none; }
+#stage[data-layout="speed"] .tile p { font-size: calc(var(--u) * 8); }
+#stage[data-layout="speed"] #speed em { order: 1; font-size: 1em; margin-left: auto; }
+#stage[data-layout="speed"] #speed small { margin-left: 0; align-self: center; font-size: calc(var(--u) * 6); }
+#stage[data-layout="speed"] #speed b { font-size: calc(var(--u) * 58); line-height: 0.92; letter-spacing: -0.03em; margin-inline: calc(var(--u) * -3); padding-right: 0.03em; } /* 幅の広い数字も、左右の真ん中に置く */
+#stage[data-layout="speed"][data-notice="none"] #notice { font-size: calc(var(--u) * 12); line-height: 1.88; } /* 「受信なし 999秒」まで入る大きさ */
+#stage[data-layout="speed"] #alt { flex-direction: row; align-items: center; justify-content: space-between; }
+#stage[data-layout="speed"] #alt p { align-items: center; }
+#stage[data-layout="speed"] #alt em { display: none; }
+#stage[data-layout="speed"] #alt i { font-size: calc(var(--u) * 14); line-height: 1; }
+#stage[data-layout="speed"] #alt b { font-size: calc(var(--u) * 31); line-height: 1; }
+#alt i { font-style: normal; }
+#speed[data-state="slow"] { background: var(--ink); color: var(--paper); }
+#speed[data-state="odd"] { background: repeating-linear-gradient(45deg, var(--none) 0 6px, var(--paper) 6px 16px); }
+#speed[data-state="odd"] em { display: none; }
+#speed[data-state="odd"] b { color: #7a838c; text-decoration: line-through calc(var(--u) * 4) var(--ink); }
+
 /* ---- 傾き：画面の左右の端のバー。下がった側が下へ伸びる。上の端は知らせの帯より下に置き、色がつながって見えないようにする ---- */
 .lean { position: absolute; top: 0; bottom: 0; width: calc(var(--u) * 5); background: var(--paper); z-index: 1; pointer-events: none; }
 #leanL { left: 0; }
@@ -95,6 +117,15 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .lean[data-level="1"] i { background: #ffc400; }
 .lean[data-level="2"] i { background: #ff7a1a; }
 #stage[data-color="dark"] .lean div { background: #2b333b; }
+/* 速度重視の案では青1色にする。橙と緑が、区域の知らせや「安全」に見えないように。ふだんは細く、傾き過ぎで太くなる */
+#stage[data-layout="speed"] .lean { z-index: 3; } /* 知らせの帯に、下がった側が隠れないように */
+#stage[data-layout="speed"][data-notice="warning"] #notice { font-size: calc(var(--u) * 13.2); line-height: 1.71; } /* 赤い縁と傾きの間に収める */
+#stage[data-layout="speed"][data-notice="toward"] #notice { font-size: calc(var(--u) * 12.8); line-height: 1.76; }
+#stage[data-layout="speed"][data-notice="warning"] #foot { bottom: calc(var(--u) * 2.6); }
+#stage[data-layout="speed"] .lean div { inset: 0; border: 0; }
+#stage[data-layout="speed"] .lean i { background: #0047d9; left: 28%; right: 28%; }
+#stage[data-layout="speed"] .lean.over i { left: 0; right: 0; }
+#stage[data-layout="speed"][data-color="dark"] .lean i { background: #5c9dff; }
 #stage .lean[data-level="none"] div { background: repeating-linear-gradient(45deg, #9aa3ab 0 3px, #dfe3e7 3px 7px); }
 .lean[data-level="none"] div::after { display: none; }
 #stage[data-lean="0"] .lean { display: none; }
@@ -119,7 +150,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 /* ---- 追走用のアプリ ---- */
 #stage[data-layout="chase"] { --d: 17; }
 #stage[data-layout="chase"] #tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-#stage[data-layout="chase"] .wide { grid-column: span 2; }
+#stage[data-layout="chase"] .double { grid-column: span 2; }
 #stage[data-layout="chase"] #wind b { font-size: calc(var(--u) * 14); line-height: 1.15; white-space: nowrap; }
 #wind i { font-style: normal; font-size: calc(var(--u) * 7.5); letter-spacing: 0; margin-right: calc(var(--u) * 1.5); }
 #wind i:empty { display: none; }
@@ -146,12 +177,13 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   #stage[data-layout="map"] #strip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: calc(var(--u) * 26); }
   #stage[data-layout="map"] #rpm { grid-column: 1 / -1; }
   #stage[data-layout="chase"] { grid-template-columns: minmax(0, 54fr) minmax(0, 46fr); }
-  #stage[data-layout="chase"] #tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #stage[data-layout="half"] { grid-template-columns: minmax(0, 54fr) minmax(0, 46fr); }
   #stage[data-lean="1"][data-layout="number"] { --d: 42; }
   #stage[data-layout="number"] { --d: 46; grid-template-columns: minmax(0, 36fr) minmax(0, 64fr); }
   #stage[data-layout="number"] #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #stage[data-layout="number"][data-alt="0"] #tiles { grid-template-columns: minmax(0, 1fr); }
+  #stage[data-layout="speed"] { grid-template: minmax(0, 1fr) / minmax(0, 46fr) minmax(0, 54fr); grid-template-areas: "map tiles"; }
+  #stage[data-layout="speed"] > *, #stage[data-layout="speed"]::after { --u: min(0.9cqh, 0.5cqw); }
 }
 
 /* ---- 案を見比べるための操作（本番の画面には出さない） ---- */
@@ -163,9 +195,12 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #desk > button, #desk > a { flex: 1 1 110px; align-self: end; white-space: nowrap; }
 #desk a { display: grid; place-items: center; text-decoration: none; }
 #desk button:disabled { opacity: 0.5; }
-#plans { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 0 100%; }
-#desk #plans button { padding: 0 2px; font-size: 15px; margin-left: -1px; white-space: nowrap; }
-#plans button[aria-pressed="true"] { background: #0b0f14; color: #fff; box-shadow: inset 0 -4px #5cc8ff; }
+#desk [hidden] { display: none; }
+:is(#plans, #views) { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#plans { flex: 1 0 100%; }
+#desk :is(#plans, #views) button { padding: 0 2px; font-size: 15px; margin-left: -1px; white-space: nowrap; }
+body:not(.chase) > #desk #plans button { padding: 0; font-size: 13px; } /* 5つ並べる */
+:is(#plans, #views) button[aria-pressed="true"] { background: #0b0f14; color: #fff; box-shadow: inset 0 -4px #5cc8ff; }
 #desk p { flex: 1 0 100%; }
 :focus-visible { outline: 3px solid #ffb000; outline-offset: 1px; }
 body.only #desk { display: none; }
@@ -197,6 +232,7 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 @media (orientation: landscape) and (max-height: 560px) {
   #desk { flex-wrap: nowrap; padding: 4px; }
   #desk p { display: none; }
+  body:not(.chase) > #desk #plans button { font-size: 11.5px; }
   #plans { flex: 3 1 260px; }
   #desk label { flex-direction: row; align-items: center; font-size: 0; flex-basis: 60px; }
   #desk > button, #desk > a { flex-basis: 70px; }
@@ -207,7 +243,7 @@ body:has(#settings[open]) #desk { visibility: hidden; }
   body:has(#settings[open]) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 50vw; }
 }
 
-/* ---- 追走用：グラフと一覧。スマホでは地図と切り替え、タブレット（body.wide）では全部並べる。境目はchase.jsに書く ---- */
+/* ---- 追走用：グラフと一覧。スマホでは地図と切り替え、タブレット（body.tablet）では全部並べる。境目はchase.jsに書く ---- */
 #graphs, #data { grid-area: map; z-index: 1; background: #fff; color: #0b0f14; display: none; overflow: auto; }
 #plot { position: static; touch-action: pan-y; } /* 横になぞっても、値を出し続ける */
 /* 上下に続きがあるときだけ、端に影を出す */
@@ -218,42 +254,39 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 #data dd { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chase #notice { z-index: 2; }
 /* スマホでは地図が低いので、知らせの帯を薄くして、行き先を隠さない */
-.chase:not(.wide) > #stage[data-notice] #notice { font-size: calc(var(--u) * 11); line-height: calc(var(--u) * 15); }
+.chase:not(.tablet) > #stage[data-notice] #notice { font-size: calc(var(--u) * 11); line-height: calc(var(--u) * 15); }
 .chase #foot { z-index: 2; }
 .chase #plans, .chase #views { flex: 1 1 40%; }
-#views { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-#desk #views button { padding: 0 2px; font-size: 15px; margin-left: -1px; white-space: nowrap; }
-#views button[aria-pressed="true"] { background: #0b0f14; color: #fff; box-shadow: inset 0 -4px #5cc8ff; }
 
-.chase:not(.wide) > #stage[data-view="graph"] #graphs, .chase:not(.wide) > #stage[data-view="list"] #data { display: block; }
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#graphs, #data) { margin-bottom: 38px; }
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) #foot { left: 0; right: 0; bottom: 0; height: 38px; padding: 3px 8px 1px; background: #fff; justify-content: end; }
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]):not([data-notice=""]) :is(#graphs, #data) { margin-top: calc(var(--u) * 15); }
+.chase:not(.tablet) > #stage[data-view="graph"] #graphs, .chase:not(.tablet) > #stage[data-view="list"] #data { display: block; }
+.chase:not(.tablet) > #stage:is([data-view="graph"], [data-view="list"]) :is(#graphs, #data) { margin-bottom: 38px; }
+.chase:not(.tablet) > #stage:is([data-view="graph"], [data-view="list"]) #foot { left: 0; right: 0; bottom: 0; height: 38px; padding: 3px 8px 1px; background: #fff; justify-content: end; }
+.chase:not(.tablet) > #stage:is([data-view="graph"], [data-view="list"]):not([data-notice=""]) :is(#graphs, #data) { margin-top: calc(var(--u) * 15); }
 /* 傾きと舵角は、グラフと一覧にもあるので、その分を広く使う */
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#lean, #rudder, #elevator) { display: none; }
+.chase:not(.tablet) > #stage:is([data-view="graph"], [data-view="list"]) :is(#lean, #rudder, #elevator) { display: none; }
 /* 出しているものに使うボタンだけを出す */
-.chase:not(.wide) > #stage:not([data-view="map"]) ~ #desk :is(#plans, #up, #mesh), .chase:not(.wide) > #stage:not([data-view="graph"]) ~ #desk #span { display: none; }
+.chase:not(.tablet) > #stage:not([data-view="map"]) ~ #desk :is(#plans, #up, #mesh), .chase:not(.tablet) > #stage:not([data-view="graph"]) ~ #desk #span { display: none; }
 @media (orientation: portrait) {
-  .chase:not(.wide) > #stage:not([data-view="map"]) ~ #desk #views { flex-basis: 100%; }
+  .chase:not(.tablet) > #stage:not([data-view="map"]) ~ #desk #views { flex-basis: 100%; }
 }
 
-.chase.wide { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-.wide > #stage { justify-self: stretch; align-self: stretch; height: auto; aspect-ratio: auto; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "tiles tiles" "strip strip" "map graphs" "list list"; }
-.wide > #stage > *, .wide > #stage::after { --u: min(0.55cqw, 0.38cqh); }
-.wide #graphs { display: block; grid-area: graphs; }
-.wide #data { display: block; grid-area: list; font-size: 13px; line-height: 1.25; }
-.wide #data > div { columns: 3; column-gap: 18px; }
-.wide #data > div > div { break-inside: avoid; }
-.wide #data dt, .wide #data dd { padding: 1px 0; }
-.wide #data h2 { margin: 4px 0 0; }
-.wide #views { display: none; }
-.wide > #desk { flex-direction: row; flex-wrap: wrap; justify-content: start; padding: 6px; gap: 6px; }
-.wide > #desk label, .wide > #desk .wide, .wide > #desk > button, .wide > #desk > a { flex: 1 1 auto; align-self: end; min-width: max-content; }
-.wide > #desk #plans { flex: 2 1 200px; align-self: end; }
+.chase.tablet { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.tablet > #stage { justify-self: stretch; align-self: stretch; height: auto; aspect-ratio: auto; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "tiles tiles" "strip strip" "map graphs" "list list"; }
+.tablet > #stage > *, .tablet > #stage::after { --u: min(0.55cqw, 0.38cqh); }
+.tablet #graphs { display: block; grid-area: graphs; }
+.tablet #data { display: block; grid-area: list; font-size: 13px; line-height: 1.25; }
+.tablet #data > div { columns: 3; column-gap: 18px; }
+.tablet #data > div > div { break-inside: avoid; }
+.tablet #data dt, .tablet #data dd { padding: 1px 0; }
+.tablet #data h2 { margin: 4px 0 0; }
+.tablet #views { display: none; }
+.tablet > #desk { flex-direction: row; flex-wrap: wrap; justify-content: start; padding: 6px; gap: 6px; }
+.tablet > #desk label, .tablet > #desk .wide, .tablet > #desk > button, .tablet > #desk > a { flex: 1 1 auto; align-self: end; min-width: max-content; }
+.tablet > #desk #plans { flex: 2 1 200px; align-self: end; }
 @media (orientation: landscape) {
-  .wide > #stage { grid-template: auto auto minmax(0, 1fr) / minmax(0, 46fr) minmax(0, 54fr); grid-template-areas: "left tiles" "left strip" "left graphs"; }
-  .wide > #stage > *, .wide > #stage::after { --u: min(0.4cqw, 0.62cqh); }
-  .wide #map { grid-area: left; margin-bottom: max(44cqh, 0px); }
-  .wide #data { grid-area: left; align-self: end; height: calc(44cqh - 2px); }
-  .wide #data > div { columns: 2; }
+  .tablet > #stage { grid-template: auto auto minmax(0, 1fr) / minmax(0, 46fr) minmax(0, 54fr); grid-template-areas: "left tiles" "left strip" "left graphs"; }
+  .tablet > #stage > *, .tablet > #stage::after { --u: min(0.4cqw, 0.62cqh); }
+  .tablet #map { grid-area: left; margin-bottom: 44cqh; }
+  .tablet #data { grid-area: left; align-self: end; height: calc(44cqh - 2px); }
+  .tablet #data > div { columns: 2; }
 }

@@ -6,9 +6,8 @@ const Frame = require('../web/frame.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
 const { Session } = require('../web/session.js');
+const { near, biwa: site, flight, motion, control } = require('./helpers.js');
 
-const near = (a, b, e, name = '') => assert.ok(Math.abs(a - b) <= e, `${name} ${a} と ${b}`);
-const site = new Core.Site(Venues.biwa, Lake);
 
 test('形：姿勢と操舵も20バイトで、往復しても値と符号が変わらない。無い値はnull', () => {
   const m = { roll: -3.25, pitch: 1.5, turn: -4.99, climb: -0.35, load: 0.98, temp: -2.5 };
@@ -29,10 +28,10 @@ test('形：姿勢と操舵も20バイトで、往復しても値と符号が変
 
 test('傾き：古い値と、時刻の進まない値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 1, t: 100, roll: 5 })), 0);
+  s.push(motion({ seq: 1, t: 100, roll: 5 }), 0);
   assert.equal(s.read(0.5).roll, 5);
   assert.equal(s.read(1.5).roll, null);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 2, t: 100, roll: 5 })), 1.5);
+  s.push(motion({ seq: 2, t: 100, roll: 5 }), 1.5);
   assert.equal(s.read(1.6).roll, null, '基板の時刻が止まっている');
 });
 
@@ -45,7 +44,7 @@ test('形：右の傾き、機首上げ、右旋回、上昇は、正の数と�
 test('操舵：割合を舵面の角度に直す。正と負で別の値を使い、向きは変えない', () => {
   const read = (d) => {
     const s = new Core.Store(site);
-    s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, ...d })), 0);
+    s.push(control({ seq: 1, t: 100, ...d }), 0);
     s.read(0.1);
     return s.read(0.1); // 2回読んでも、2回は掛けない
   };
@@ -93,7 +92,7 @@ test('操舵：偽データでは、左右とも、入力と同じ向きに舵�
 
 test('操舵：古い値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2, servoBattery: 12.1 })), 0);
+  s.push(control({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2, servoBattery: 12.1 }), 0);
   near(s.read(0.5).rudder, (5 * Core.STEER.rudder.plus) / 100, 1e-9);
   const v = s.read(1.5);
   for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd', 'rudderAmp', 'elevatorAmp', 'servoBattery']) assert.equal(v[k], null, k);
@@ -101,19 +100,20 @@ test('操舵：古い値は消える', () => {
 
 test('抜けたデータ：飛行データの連番だけで数え、送り直しと再起動は数えない', () => {
   const s = new Core.Store(site);
-  const f = (seq, t) => s.push(Frame.decode(Frame.encodeFlight({ seq, t, pitot: 7 })), t / 1000);
+  const f = (seq, t) => s.push(flight({ seq, t, pitot: 7 }), t / 1000);
   f(250, 100);
   f(253, 400); // 2個抜けた
   for (let i = 0; i < 10; i++) f(253, 400); // 同じ内容
   f(1, 800); // 254、255、0の3個が抜けた
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 1, t: 100, roll: 1 })), 0.8);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 9, t: 900, roll: 1 })), 0.9);
+  s.push(motion({ seq: 1, t: 100, roll: 1 }), 0.8);
+  s.push(motion({ seq: 9, t: 900, roll: 1 }), 0.9);
   f(0, 10); // 再起動
   assert.equal(s.read(1).lost, 5);
 });
 
 test('傾き：右が下がれば正。端で止まり、分からなければnull', () => {
-  const one = (roll) => new Core.Lean().push(roll, 0);
+  const pick = (k) => k && { right: k.right, level: k.level };
+  const one = (roll) => pick(new Core.Lean().push(roll, 0));
   assert.equal(one(null), null);
   assert.deepEqual(one(0), { right: 0, level: 0 });
   assert.deepEqual(one(5), { right: 0.5, level: 1 });
@@ -122,7 +122,7 @@ test('傾き：右が下がれば正。端で止まり、分からなければnu
   const l = new Core.Lean();
   l.push(8, 0);
   assert.equal(l.push(null, 0.1), null);
-  assert.deepEqual(l.push(0, 0.2), { right: 0, level: 0 }, '途切れたら、前の値を混ぜない');
+  assert.deepEqual(pick(l.push(0, 0.2)), { right: 0, level: 0 }, '途切れたら、前の値を混ぜない');
 });
 
 test('傾き：境目の近くでゆれても、色が行き来しない', () => {
@@ -175,8 +175,8 @@ const fly = (from, track, gs, sec, edit = () => {}) => {
   for (let i = 0; i < sec * 10; i++) {
     const v = { now: i / 10, link: true, pos: Core.move(from, track, (gs * i) / 10), track, gs };
     edit(v, i);
-    const at = z.update(v);
-    list.push({ t: v.now, at, ahead: z.ahead, word: Core.notice(v, at, true, z.ahead)?.word ?? '' });
+    const danger = z.update(v);
+    list.push({ t: v.now, danger, ahead: z.ahead, word: Core.notice(v, danger, 'early', z.ahead)?.word ?? '' });
   }
   return list;
 };
@@ -187,12 +187,12 @@ test('区域：入る時刻と場所が、計算と合う。左右の斜めで�
     const gs = 7;
     const reach = 300 / Math.cos((track * Math.PI) / 180); // 端までの道のり [m]
     const list = fly([0, -300], track, gs, 75);
-    const first = list.find((x) => x.at === 'toward');
-    const inside = list.find((x) => x.at === 'inside');
+    const first = list.find((x) => x.danger === 'toward');
+    const inside = list.find((x) => x.danger === 'inside');
     near(first.t, reach / gs - 30 + 0.5, 0.5, '知らせ始め');
     near(first.ahead.time, 29.5, 0.9, '入るまでの時間');
-    near(first.ahead.at[0], 300 * Math.tan((track * Math.PI) / 180), 8, '入る場所の東西');
-    near(first.ahead.at[1], 0, 8, '入る場所の南北');
+    near(first.ahead.spot[0], 300 * Math.tan((track * Math.PI) / 180), 8, '入る場所の東西');
+    near(first.ahead.spot[1], 0, 8, '入る場所の南北');
     near(inside.t, reach / gs + 0.5, 0.3, '入った時刻');
   }
 });
@@ -200,10 +200,10 @@ test('区域：入る時刻と場所が、計算と合う。左右の斜めで�
 test('区域：平行、離れる、低速、進路が分からないときは「向かっている」にしない', () => {
   for (const [track, gs] of [[90, 7], [-90, 7], [180, 7], [0, 1], [null, 7]]) {
     const list = fly([0, -100], track ?? 0, gs, 10, (v) => (v.track = track));
-    assert.ok(list.every((x) => x.at !== 'toward'), `${track} ${gs}`);
-    assert.ok(list.some((x) => x.at === 'near'), `${track} ${gs}`);
+    assert.ok(list.every((x) => x.danger !== 'toward'), `${track} ${gs}`);
+    assert.ok(list.some((x) => x.danger === 'near'), `${track} ${gs}`);
   }
-  assert.ok(fly([0, -7 * 34], 0, 7, 3).every((x) => x.at === ''), '30 sより先');
+  assert.ok(fly([0, -7 * 34], 0, 7, 3).every((x) => x.danger === ''), '30 sより先');
 });
 
 test('区域：秒は5 sごとに減り、最後は「まもなく」になる', () => {
@@ -236,7 +236,7 @@ test('区域：進路が1回だけ取れなくても、知らせは消えない'
   const list = fly([0, -150], 0, 7, 10, (v, i) => {
     if (i === 40) v.track = null;
   });
-  assert.ok(list.slice(10).every((x) => x.at === 'toward'));
+  assert.ok(list.slice(10).every((x) => x.danger === 'toward'));
 });
 
 test('区域：位置が取れない間は消し、3 sを超えて途切れたら始めからやり直す', () => {
@@ -244,11 +244,11 @@ test('区域：位置が取れない間は消し、3 sを超えて途切れた�
     if (i >= 40 && i < 40 + n) v.pos = null;
   });
   const a = cut(10);
-  assert.ok(a.slice(40, 50).every((x) => x.at === '' && x.ahead === null && x.word === '位置なし'));
-  assert.equal(a[50].at, 'toward');
+  assert.ok(a.slice(40, 50).every((x) => x.danger === '' && x.ahead === null && x.word === '位置なし'));
+  assert.equal(a[50].danger, 'toward');
   const b = cut(35);
-  assert.notEqual(b[75].at, 'toward');
-  assert.equal(b[82].at, 'toward');
+  assert.notEqual(b[75].danger, 'toward');
+  assert.equal(b[82].danger, 'toward');
 });
 
 // 場面を通して、知らせの移り変わりを集める
@@ -256,8 +256,8 @@ const tones = (key, sec) => {
   const s = new Session(site, key);
   const list = [];
   for (let t = 0; t < sec; t += 0.1) {
-    const { v, at, ahead } = s.step(0.1);
-    const k = Core.notice(v, at, true, ahead)?.tone ?? '';
+    const { v, danger, ahead } = s.step(0.1);
+    const k = Core.notice(v, danger, 'early', ahead)?.tone ?? '';
     if (list.at(-1) !== k) list.push(k);
   }
   return list;
@@ -289,9 +289,9 @@ test('区域：発進位置の近くでも、700 mより先で区域に入る向
 
 test('区域：入る前から知らせない設定では、中だけを出す', () => {
   const v = { link: true, pos: [0, 0] };
-  assert.equal(Core.notice(v, 'toward', false, { time: 20, sec: 20 }), null);
-  assert.equal(Core.notice(v, 'near', false, null), null);
-  assert.equal(Core.notice(v, 'inside', false, null).tone, 'warning');
+  assert.equal(Core.notice(v, 'toward', 'inside', { time: 20, sec: 20 }), null);
+  assert.equal(Core.notice(v, 'near', 'inside', null), null);
+  assert.equal(Core.notice(v, 'inside', 'inside', null).tone, 'warning');
 });
 
 test('記録：間引き、古い分を捨て、離れた時刻の値は返さない', () => {

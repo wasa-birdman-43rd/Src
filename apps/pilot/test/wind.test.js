@@ -5,9 +5,9 @@ const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
 const { Session } = require('../web/session.js');
+const { near, biwa: site } = require('./helpers.js');
 
-const near = (a, b, e, name = '') => assert.ok(Math.abs(a - b) <= e, `${name} ${a} と ${b}`);
-const turnTo = (a, b) => Math.abs(Core.norm360(a - b + 180) - 180);
+const turnTo = (a, b) => Math.abs(Core.norm180(a - b));
 // 風(東, 北)の中を、機首headへ対気速度speedで飛んだときの値。slipは横滑り [度]
 const fly = (now, head, [wx, wy], { speed = 7, slip = 0, ...more } = {}) => {
   const a = Core.move([0, 0], head + slip, speed);
@@ -122,7 +122,6 @@ test('通し：偽データの風を、符号化を通しても当てる', () =>
 });
 
 test('通し：受信が悪い場面では割合が下がり、途切れた場面では0になる', () => {
-  const site = new Core.Site(Venues.biwa, Lake);
   const r = (k) => new Session(site, k).step(30).reception;
   assert.ok(r('cruise') >= 99);
   near(r('weak'), 55, 6);
@@ -141,7 +140,6 @@ test('距離：5 mと10 mに丸める。位置が無い、古い、誤差が大�
 });
 
 test('通し：追走の距離は20〜30 mあたりで、受信が途切れたら消える', () => {
-  const site = new Core.Site(Venues.biwa, Lake);
   const g = (k) => {
     const s = new Session(site, k);
     const { v } = s.step(40);
@@ -153,7 +151,6 @@ test('通し：追走の距離は20〜30 mあたりで、受信が途切れた�
 });
 
 test('通し：受信の割合は、画面を描く間隔が変わっても同じ', () => {
-  const site = new Core.Site(Venues.biwa, Lake);
   for (const d of [0.1, 0.1083, 0.1167, 0.15, 0.34]) {
     for (const [k, want] of [['weak', 55], ['cruise', 100]]) {
       const s = new Session(site, k);

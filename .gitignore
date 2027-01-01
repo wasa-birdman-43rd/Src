@@ -25,3 +25,8 @@ Thumbs.db
 
 # 公開しない会場の設定（apps/pilot/README.md）
 /apps/pilot/web/private.js
+
+# スマホのアプリの組み立て（apps/pilot/app/build.py）
+/apps/pilot/app/build/
+/apps/pilot/app/node_modules/
+*.apk
