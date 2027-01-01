@@ -55,7 +55,7 @@ pio device monitor -d firmware/tail       # ログを見る
 ### 版の記録と設定の変更
 
 - 起動ログの `version` はコミットを表します（ハッシュ。リリースの後は `v0.1.0` や `v0.1.0-2-gハッシュ` の形にもなります）。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
-- `sdkconfig.defaults` を変えたら、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
+- `sdkconfig.defaults` が変わったら（pullで変わったときも）、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
 
 ## 自動検査
 

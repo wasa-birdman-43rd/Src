@@ -53,7 +53,10 @@ extern "C" void app_main() {
     // ここから先は、遅れても操舵を妨げない。
     ESP_LOGI(kTag, "version=%s reset_reason=%d watchdog=%s", esp_app_get_description()->version,
              static_cast<int>(esp_reset_reason()), watchdog_ok ? "ok" : "failed");
-    ESP_LOGI(kTag, "settings=%s", !stored ? "none" : (stored->only_copy ? "only_copy" : "ok"));
+    ESP_LOGI(kTag, "settings=%s rudder=%d elevator=%d",
+             !stored ? "none" : (stored->only_copy ? "only_copy" : "ok"),
+             stored && is_valid(stored->value.axis[core::kRudder]),
+             stored && is_valid(stored->value.axis[core::kElevator]));
 
     bool on = false;
     board::drive(board::pin::kLedStat, on);

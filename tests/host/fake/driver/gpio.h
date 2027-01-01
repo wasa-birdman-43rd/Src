@@ -44,7 +44,9 @@ inline esp_err_t gpio_set_level(gpio_num_t gpio, std::uint32_t level) {
     return 0;
 }
 
-inline int gpio_get_level(gpio_num_t gpio) { return fake::pins[gpio].input; }
+inline int gpio_get_level(gpio_num_t gpio) {
+    return fake::pins[gpio].mode == GPIO_MODE_INPUT && fake::pins[gpio].input;
+}
 
 inline esp_err_t gpio_config(const gpio_config_t* config) {
     for (int gpio = 0; gpio < 49; ++gpio) {

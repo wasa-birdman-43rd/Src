@@ -35,15 +35,25 @@ inline bool restarted_by_fault() {
     return reason == ESP_RST_PANIC || reason == ESP_RST_TASK_WDT || reason == ESP_RST_INT_WDT;
 }
 
-// 操舵のコアで動くタスク。メモリは静的に置く。
+// 操舵のコアで動き、内蔵WDTで見張るタスク。メモリは静的に置く。
+// 周期に入る前の準備も見張るので、kTaskWatchdogMsより長い待ちは、workの中で少しずつ進める。
 class Task {
   public:
     void start(const char* name, TaskFunction_t function, void* argument, int priority) {
-        xTaskCreateStaticPinnedToCore(function, name, kStackBytes, argument, priority, stack_,
-                                      &control_, kSteeringCore);
+        function_ = function;
+        argument_ = argument;
+        xTaskCreateStaticPinnedToCore(enter, name, kStackBytes, this, priority, stack_, &control_,
+                                      kSteeringCore);
     }
 
   private:
+    static void enter(void* self) {
+        esp_task_wdt_add(nullptr);
+        static_cast<Task*>(self)->function_(static_cast<Task*>(self)->argument_);
+    }
+
+    TaskFunction_t function_;
+    void* argument_;
     StaticTask_t control_;
     StackType_t stack_[kStackBytes];
 };
@@ -53,7 +63,6 @@ class Task {
 template <typename Work>
 [[noreturn]] void run_periodic(std::uint32_t period_ms, std::atomic<std::uint32_t>* beat,
                                Work work) {
-    esp_task_wdt_add(nullptr);
     TickType_t woke_at = xTaskGetTickCount();
     while (true) {
         work(core::TimeUs{esp_timer_get_time()});
@@ -73,7 +82,7 @@ void monitor_task(void* beats) {
     });
 }
 
-// 内蔵のタスクWDTを始める。見張るのは run_periodic() のタスクだけで、アイドルタスクは含めない。
+// 内蔵のタスクWDTを始める。見張るのは Task で始めたタスクだけで、アイドルタスクは含めない。
 inline bool start_task_watchdog() {
     const esp_task_wdt_config_t config = {
         .timeout_ms = kTaskWatchdogMs, .idle_core_mask = 0, .trigger_panic = true};
