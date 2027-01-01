@@ -58,6 +58,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(out, ["tail-v0.1.0.elf", "tail-v0.1.0.zip"])
         self.assertEqual((manifest["board"], manifest["commit"]), ("tail", COMMIT))
         self.assertEqual([f["offset"] for f in manifest["files"]], ["0x0", "0x8000", "0x10000"])
+        self.assertGreaterEqual(manifest["settings_version"], 1)
 
     def test_rejects(self):
         cases = {

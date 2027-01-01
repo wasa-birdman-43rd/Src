@@ -9,6 +9,7 @@ zipの中身の正本は、Docsの specifications/maintenance_tool.md §8.1。
 
 import hashlib
 import json
+import re
 import shutil
 import struct
 import sys
@@ -28,6 +29,14 @@ class PackageError(Exception):
 def require(condition, message):
     if not condition:
         raise PackageError(message)
+
+
+def read_settings_version(board):
+    """設定の形式の版を、ソースから読む。"""
+    path = ROOT / "firmware" / board / "src" / "logic" / "settings.hpp"
+    found = re.findall(r"kSettingsVersion = (\d+);", path.read_text(encoding="utf-8"))
+    require(len(found) == 1, f"{path} に kSettingsVersion が1つだけ無い")
+    return int(found[0])
 
 
 def read_partitions(data):
@@ -77,7 +86,7 @@ def make_package(board, commit, release, build, out):
         "board": board,
         "release": release or None,
         "commit": commit,
-        "settings_version": None,  # 設定の形式は未実装
+        "settings_version": read_settings_version(board),
         "protocol_version": None,  # CANは未凍結
         "files": [
             {

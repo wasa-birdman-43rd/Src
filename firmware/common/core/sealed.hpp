@@ -1,4 +1,4 @@
-// CRC付きの値。RAM上の破損を、使う前に見つけるために使う。
+// CRC付きの値。破損を、使う前に見つけるために使う。
 #pragma once
 
 #include <atomic>
