@@ -12,7 +12,7 @@ const site = new Core.Site(Venues.biwa, Lake);
 
 test('形：姿勢と操舵も20バイトで、往復しても値と符号が変わらない。無い値はnull', () => {
   const m = { roll: -3.25, pitch: 1.5, turn: -4.99, climb: -0.35, load: 0.98, temp: -2.5 };
-  const c = { rudderCmd: -12.3, rudder: 11.1, elevatorCmd: 0, elevator: -325.1, rudderAmp: 0.18, elevatorAmp: -1.2 };
+  const c = { rudderCmd: -12.3, rudder: 11.1, elevatorCmd: 0, elevator: -325.1, rudderAmp: 0.18, elevatorAmp: -1.2, servoBattery: 12.3 };
   for (const [enc, d, type] of [[Frame.encodeMotion, m, 'motion'], [Frame.encodeControl, c, 'control']]) {
     const b = enc({ seq: 7, t: 123456, ...d });
     assert.equal(b.byteLength, 20);
@@ -93,10 +93,10 @@ test('操舵：偽データでは、左右とも、入力と同じ向きに舵�
 
 test('操舵：古い値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2 })), 0);
+  s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2, servoBattery: 12.1 })), 0);
   near(s.read(0.5).rudder, (5 * Core.STEER.rudder.plus) / 100, 1e-9);
   const v = s.read(1.5);
-  for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd', 'rudderAmp', 'elevatorAmp']) assert.equal(v[k], null, k);
+  for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd', 'rudderAmp', 'elevatorAmp', 'servoBattery']) assert.equal(v[k], null, k);
 });
 
 test('抜けたデータ：飛行データの連番だけで数え、送り直しと再起動は数えない', () => {

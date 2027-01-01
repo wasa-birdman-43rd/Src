@@ -165,6 +165,7 @@
         pull: 15 * this.wave(3.1, 1.2), // エレベーターの入力 [%]
         trim: 8, // [%]
         battery: 7.9,
+        servo: 12.1, // サーボの電池 [V]
         temp: 31.5,
       };
     }
@@ -206,7 +207,7 @@
           temp: g.temp,
         }),
         Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 10, rudder: this.helm, elevatorCmd: g.pull, elevator: this.lift + g.trim,
-          rudderAmp: 0.18 + 0.002 * Math.abs(this.helm), elevatorAmp: 0.16 }),
+          rudderAmp: 0.18 + 0.002 * Math.abs(this.helm), elevatorAmp: 0.16, servoBattery: g.servo }),
       ];
     }
   }

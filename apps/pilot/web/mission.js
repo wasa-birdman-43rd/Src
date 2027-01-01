@@ -254,6 +254,7 @@
         pull: this.pull,
         trim: wet ? 8 : 8 * ease((this.t - 60) / 60),
         battery: 8.2 - 0.3 * (this.t / 1300),
+        servo: 12.5 - 0.5 * (this.t / 1300),
         temp: 27 + 6 * (1 - Math.exp(-this.t / 500)),
       };
     }

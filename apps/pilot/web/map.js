@@ -125,7 +125,10 @@
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
       const taken = [[w - u * 18, 0, w, u * 16], [0, 0, u * 38, u * 12]];
       if (look.wind === '1') taken.push([w - u * 25, u * 14, w, u * 50]);
+      // 地図を引いて矢印が重なるときは、1つおき、2つおきに間引く
+      const skip = Math.max(1, Math.ceil((u * 6.5) / (s * 5560)));
       for (const k of mesh || []) {
+        if (Math.round(k.lat / 0.05) % skip || Math.round(k.lon / 0.0625) % skip) continue;
         const q = at(this.site.proj.toXY(k));
         if (taken.some(([x0, y0, x1, y1]) => q[0] > x0 && q[0] < x1 && q[1] > y0 && q[1] < y1)) continue;
         if (q[0] > -u * 4 && q[0] < w + u * 4 && q[1] > -u * 4 && q[1] < h + u * 4) this.drawMesh(q[0], q[1], k, turn);

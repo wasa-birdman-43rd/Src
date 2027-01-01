@@ -4,11 +4,11 @@
   const ORANGE = '#f47230';
   // linesは [記録の名前, 呼び名, 色]。minは縦の範囲の最小の幅。zeroは0を必ず真ん中にする。
   const CHARTS = [
-    { name: 'ラダー', unit: '°（＋は右）', digits: 0, min: 10, zero: true, lines: [['rudder', '舵角', BLUE], ['rudderCmd', '入力', ORANGE]] },
-    { name: 'エレベーター', unit: '°（＋は上）', digits: 0, min: 10, zero: true, lines: [['elevator', '舵角', BLUE], ['elevatorCmd', '入力', ORANGE]] },
+    { name: 'ラダー', unit: '°（＋は右）', digits: 1, min: 10, zero: true, lines: [['rudder', '舵角', BLUE], ['rudderCmd', '入力', ORANGE]] },
+    { name: 'エレベーター', unit: '°（＋は上）', digits: 1, min: 10, zero: true, lines: [['elevator', '舵角', BLUE], ['elevatorCmd', '入力', ORANGE]] },
     { name: '対気速度', unit: 'm/s', digits: 1, min: 2, lines: [['pitot', 'ピトー管', BLUE], ['wind', '風車', ORANGE]] },
     { name: '高度', unit: 'm', digits: 1, min: 2, lines: [['alt', '', BLUE]] },
-    { name: '左右の傾き', unit: '°（＋は右）', digits: 0, min: 10, zero: true, lines: [['roll', '', BLUE]] },
+    { name: '左右の傾き', unit: '°（＋は右）', digits: 1, min: 10, zero: true, lines: [['roll', '', BLUE]] },
     { name: '回転数', unit: 'rpm', digits: 0, min: 20, lines: [['rpm', '', BLUE]] },
   ];
   const INK = '#0b0f14';

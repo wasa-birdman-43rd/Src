@@ -20,14 +20,15 @@
 //  0 u8  種類<<4 | 版                       0 u8  種類<<4 | 版
 //  1 u8  連番                               1 u8  連番
 //  2 u32 基板の時刻 [ms]                    2 u32 基板の時刻 [ms]
-//  6 u16 有効の印（MOT）                    6 u16 有効の印（CTL）
+//  6 u16 有効の印                          6 u8  有効の印
+//                                          7 u8  サーボの電池（Tailの3S）の電圧 [0.1 V]。0は測れていない
 //  8 i16 左右の傾き [0.01度] 右が下で正     8 i16 ラダーの入力 [0.1 %] 後縁が右で正
 // 10 i16 前後の傾き [0.01度] 機首上げで正  10 i16 ラダーの実位置 [0.1 %] 同上
 // 12 i16 曲がる速さ [0.01度/s] 右で正      12 i16 エレベーターの入力 [0.1 %] 後縁が上で正
 // 14 i16 昇降の速さ [0.01 m/s] 上で正      14 i16 エレベーターの実位置 [0.1 %] 同上
 // 16 i16 上下の加速度 [0.001 G]            16 i16 ラダーのサーボの電流 [mA]
 // 18 i16 基板の気温 [0.1 ℃]                18 i16 エレベーターのサーボの電流 [mA]
-// 舵の正の向きは決定済み。CANで届く実位置と電流の形は提案の段階で、100 %の基準も決まっていない。
+// 舵の正の向きは決定済み。CANで届く実位置、電流、電池の電圧の形は提案の段階で、100 %の基準も決まっていない。
 (function (root) {
   const VERSION = 0;
   const TYPE = { FLIGHT: 1, POSITION: 2, MOTION: 3, CONTROL: 4 };
@@ -127,7 +128,11 @@
     return b;
   }
   const encodeMotion = (d) => encodeTable('motion', d);
-  const encodeControl = (d) => encodeTable('control', d);
+  const encodeControl = (d) => {
+    const b = encodeTable('control', d);
+    if (has(d.servoBattery)) b.setUint8(7, clamp(d.servoBattery * 10, 0, 255));
+    return b;
+  };
 
   // 読めないとき（長さ、種類、版が違うとき）はnullを返す。版の違う値を、数字として出さないため。
   function decode(b) {
@@ -162,6 +167,7 @@
       FIELDS[name].forEach(([key, flag, scale, signed], i) => {
         m[key] = f & flag ? (signed ? b.getInt16(8 + i * 2, true) : b.getUint16(8 + i * 2, true)) / scale : null;
       });
+      if (name === 'control') m.servoBattery = b.getUint8(7) ? b.getUint8(7) / 10 : null;
       return m;
     }
     if (type === TYPE.POSITION) {

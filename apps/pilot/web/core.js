@@ -183,7 +183,7 @@
         lon: p1 ? p1.lon : null,
         sats: p1 ? p1.sats : null,
         ...part(this.motion, ['roll', 'pitch', 'turn', 'climb', 'load', 'temp']),
-        ...steer(part(this.control, ['rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'rudderAmp', 'elevatorAmp'])),
+        ...steer(part(this.control, ['rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'rudderAmp', 'elevatorAmp', 'servoBattery'])),
         lost: this.lost,
       };
     }

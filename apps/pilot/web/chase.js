@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
-  const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
+  const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady(), gs: new Core.Steady(), roll: new Core.Steady() };
   for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd']) steady[k] = new Core.Steady();
   const plot = new PlotView($('plot'));
   const look = { view: 'map', span: 120, range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
@@ -27,6 +27,9 @@
     if (v.speedFrom !== from) steady.speed.push(null, t);
     from = v.speedFrom;
     num('speed', Core.fmtShort(steady.speed.push(v.speed, t)));
+    const gs = Core.fix(steady.gs.push(v.gs, t), 1);
+    $('gs').classList.toggle('long', gs.length > 3);
+    num('gs', gs); // 追い風で10 m/sを超えても、0.1まで出す
     num('alt', Core.fmtShort(steady.alt.push(v.alt, t)));
     const rpm = steady.rpm.push(v.rpm, t);
     num('rpm', rpm === null ? '—' : String(Math.round(rpm)));
@@ -44,16 +47,19 @@
     const a = guess && Core.windFrom(guess, v.heading);
     text($('wind').querySelector('small'), !guess ? '' : `予報 ${Math.round(guess.speed) ? `${a.side || a.point} ${Math.round(guess.speed)}` : '0'}`);
 
+    // 10 mごとに出す。プラットホームの位置は仮。富士川には無い
+    num('home', v.pos && session.home ? (Core.dist(v.pos, session.home) / 1000).toFixed(2) : '—');
     const gap = Core.gap(v.pos, session.chaser, t);
     num('gap', gap === null ? '—' : gap > 990 ? '遠い' : String(gap));
-    for (const k of ['rudder', 'rudderCmd']) text($(k), rudderWord(steady[k].push(v[k], t)));
-    for (const k of ['elevator', 'elevatorCmd']) text($(k), elevatorWord(steady[k].push(v[k], t)));
+    for (const k of ['rudder', 'rudderCmd']) text($(k), rudderWord(steady[k].push(v[k], t), 1));
+    for (const k of ['elevator', 'elevatorCmd']) text($(k), elevatorWord(steady[k].push(v[k], t), 1));
     text($('link'), `受信 ${reception ?? '—'}%`);
     $('link').classList.toggle('bad', reception !== null && reception < 80); // 【仮】
     const rec = $('rec');
     text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !v.recording);
-    text($('lean'), `傾き ${sided(v.roll, '右', '左', 0)}°`);
+    const roll = steady.roll.push(v.roll, t);
+    num('lean', roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`);
     renderList(v, t);
     plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
@@ -65,7 +71,7 @@
 
   // ---- 一覧 ----
   const { fix, sided, rudderWord, elevatorWord } = Core;
-  const meters = (d) => (!Core.num(d) ? '—' : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`);
+  const meters = (d, n = 1) => (!Core.num(d) ? '—' : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(n)} km`);
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const LIST = [
     ['舵（角度は仮の換算）', [
@@ -75,6 +81,7 @@
       ['エレベーターの入力', (v) => elevatorWord(v.elevatorCmd, 1)],
       ['ラダーのサーボの電流', (v) => `${fix(v.rudderAmp, 2)} A`],
       ['エレベーターのサーボの電流', (v) => `${fix(v.elevatorAmp, 2)} A`],
+      ['サーボの電池', (v) => `${fix(v.servoBattery, 1)} V`],
       ['操舵の通信', (v) => (v.can === null ? '—' : v.can ? '受信中' : 'なし')],
     ]],
     ['飛び方', [
@@ -95,8 +102,8 @@
       ['横へ流される角度', (v) => `${Core.num(v.track) && Core.num(v.heading) && v.gs > 2 ? sided(Core.norm360(v.track - v.heading + 180) - 180, '右へ', '左へ', 0) : '—'}°`],
     ]],
     ['場所', [
-      ['発進からの距離', (v) => meters(v.pos && session.home ? Core.dist(v.pos, session.home) : null)],
-      ['飛んだ距離', () => meters(session.flown)],
+      ['プラホからの距離（位置は仮）', (v) => meters(v.pos && session.home ? Core.dist(v.pos, session.home) : null, 2)],
+      ['飛んだ距離', () => meters(session.flown, 2)],
       ['禁止区域まで', (v) => { const c = v.pos ? session.zone.clearance(v.pos) : null; return c !== null && c < 0 ? '中' : meters(c); }],
       ['緯度', (v) => fix(v.lat, 5)],
       ['経度', (v) => fix(v.lon, 5)],
@@ -104,7 +111,7 @@
     ]],
     ['基板', [
       ['受け始めてから', (v, t) => clock(t - session.start)],
-      ['電池', (v) => `${fix(v.battery, 1)} V`],
+      ['計測基板の電池', (v) => `${fix(v.battery, 1)} V`],
       ['気温（基板）', (v) => `${fix(v.temp, 0)} ℃`],
       ['印の数', (v) => fix(v.marks, 0)],
       ['抜けたデータ', (v) => `${v.lost} 個`],
@@ -245,7 +252,7 @@
       restart();
       session.step(seconds);
       setLook(more || {});
-      return Object.fromEntries(['notice', 'speed', 'alt', 'rpm', 'wind', 'gap', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
+      return Object.fromEntries(['notice', 'speed', 'gs', 'alt', 'rpm', 'wind', 'home', 'gap', 'lean', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
     },
   };
 
