@@ -60,7 +60,7 @@
     const rec = $('rec');
     text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : trial.on ? '試験中' : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !(v.recording || trial.on));
-    text($('source'), trial.tag);
+    [$('source'), $('fake')].forEach((el, i) => text(el, trial.tags[i]));
     const roll = steady.roll.push(v.roll, t);
     num('lean', roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`);
     renderList(v, t);

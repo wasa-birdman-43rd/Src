@@ -105,3 +105,35 @@ test('場面「力が落ちた」：高度の▼が先に出て、その後に�
   }
   assert.ok(at.sink > 5 && at.sink < at.slow && at.slow < 30, JSON.stringify(at));
 });
+
+test('下がり続けている：発進の降下、遅い間、速度が分からない間は出さない', () => {
+  for (const key of ['launch', 'plan']) {
+    const s = new Session(biwa, key);
+    const home = biwa.proj.toXY(Venues.biwa.base);
+    for (let i = 0; i < 1200; i++) {
+      const { v, sink } = s.step(0.1);
+      if (sink) assert.ok(Core.dist(home, v.pos) >= 700, `${key} ${i / 10} s`);
+    }
+  }
+  const s = new Session(biwa, 'fade');
+  let both = 0;
+  for (let i = 0; i < 350; i++) {
+    const { slow, sink, v } = s.step(0.1);
+    if (sink && (slow || v.speedDiffers || !Core.num(v.speed))) both++;
+  }
+  assert.equal(both, 0);
+});
+
+test('食い違い：差が境目の近くで揺れても、誤った値をふつうの値に戻さない', () => {
+  const store = new Core.Store(biwa);
+  const seen = [];
+  const run = (pitot, wind, sec) => {
+    for (let i = 0; i < sec * 10; i++) seen.push(store.differs(pitot, typeof wind === 'function' ? wind(i / 10) : wind, (run.now = (run.now ?? 0) + 0.1)));
+    return seen.at(-1);
+  };
+  assert.equal(run(7.2, 7.1, 5), false);
+  assert.equal(run(7.2, (t) => 6.1 + 0.2 * Math.sin(t), 120), true);
+  assert.ok(seen.slice(170).every(Boolean), '一度出たら、揺れでは消えない');
+  assert.equal(run(7.2, null, 1), true, '一瞬欠けただけでは消えない');
+  assert.equal(run(7.2, null, 3), false, '欠けたままなら、残った値の扱いに戻す');
+});

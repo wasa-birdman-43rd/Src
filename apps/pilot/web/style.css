@@ -118,6 +118,10 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .lean[data-level="2"] i { background: #ff7a1a; }
 #stage[data-color="dark"] .lean div { background: #2b333b; }
 /* 速度重視の案では青1色にする。橙と緑が、区域の知らせや「安全」に見えないように。ふだんは細く、傾き過ぎで太くなる */
+#stage[data-layout="speed"] .lean { z-index: 3; } /* 知らせの帯に、下がった側が隠れないように */
+#stage[data-layout="speed"][data-notice="warning"] #notice { font-size: calc(var(--u) * 13.2); line-height: 1.71; } /* 赤い縁と傾きの間に収める */
+#stage[data-layout="speed"][data-notice="toward"] #notice { font-size: calc(var(--u) * 12.8); line-height: 1.76; }
+#stage[data-layout="speed"][data-notice="warning"] #foot { bottom: calc(var(--u) * 2.6); }
 #stage[data-layout="speed"] .lean div { inset: 0; border: 0; }
 #stage[data-layout="speed"] .lean i { background: #0047d9; left: 28%; right: 28%; }
 #stage[data-layout="speed"] .lean.over i { left: 0; right: 0; }
@@ -192,6 +196,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #desk > button, #desk > a { flex: 1 1 110px; align-self: end; white-space: nowrap; }
 #desk a { display: grid; place-items: center; text-decoration: none; }
 #desk button:disabled { opacity: 0.5; }
+#desk [hidden] { display: none; }
 #plans { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 0 100%; }
 #desk #plans button { padding: 0 2px; font-size: 15px; margin-left: -1px; white-space: nowrap; }
 body:not(.chase) > #desk #plans button { padding: 0; font-size: 13px; } /* 5つ並べる */

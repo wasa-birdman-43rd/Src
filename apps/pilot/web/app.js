@@ -69,7 +69,10 @@
             i.type = 'radio';
             i.name = key;
             i.value = value;
-            i.onchange = () => setLook({ ...look, [key]: value });
+            i.onchange = () => {
+              setLook({ ...look, [key]: value });
+              if (key === 'voice' && value === '1') utter('声を出します'); // 鳴るかを、その場で確かめる
+            };
             l.append(i, text);
             return l;
           }),
@@ -87,15 +90,24 @@
   // くり返すと、本物の知らせまで聞き流すもとになり、ボートの声とも重なる。
   const heard = {};
   function speak(say, real) {
-    if (!say || say.tone === 'none') return;
+    if (!say || say.tone === 'none' || look.voice !== '1' || !canSpeak) return;
     const stages = [say.tone];
     if (say.tone === 'toward' && session.last.ahead.sec <= 20) stages.push('toward20');
     const fresh = stages.filter((k) => !(real - heard[k] < 10)).length; // 10 s消えていたら、新しい知らせとみなす
     for (const k of stages) heard[k] = real;
-    if (!fresh || look.voice !== '1' || !canSpeak) return;
-    const word = say.voice || say.word;
+    if (fresh) utter(say.voice || say.word, () => setTimeout(() => stages.forEach((k) => delete heard[k]), 2000));
+  }
+  // 読めなければ、設定の欄にそう出し、少し待ってからもう1回試す
+  function utter(word, retry = () => {}) {
+    const mute = (bad) => (document.querySelector('#set-voice span').textContent = bad ? '区域の声（鳴らない）' : '区域の声');
     if (native) {
-      native('TextToSpeech', 'speak', { text: word, lang: 'ja-JP', rate: 1, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).catch(() => {});
+      native('TextToSpeech', 'speak', { text: word, lang: 'ja-JP', rate: 1, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).then(
+        () => mute(false),
+        () => {
+          mute(true);
+          retry();
+        },
+      );
       return;
     }
     const s = new SpeechSynthesisUtterance(word);
@@ -115,10 +127,11 @@
     const say = (session.last.say = Core.notice(v, at, { early: true, ahead: 'ahead' }[look.warn] ?? false, ahead));
     const stage = $('stage');
     const lead = look.layout === 'speed';
-    stage.dataset.notice = say ? say.tone : '';
     const silent = !v.link ? (v.silence === Infinity ? (v.unreadable ? '形式が違う' : '受信待ち') : Math.floor(Math.min(999, v.silence))) : null;
-    // 「速度重視」には受信の欄が無いので、帯に出す
-    text($('notice'), !say ? '' : !lead || say.word !== '受信なし' ? say.word : typeof silent === 'number' ? `受信なし ${silent}秒` : silent);
+    // 「速度重視」には受信の欄が無いので、帯に出す。位置だけが届いているときは「速度なし」とする
+    const quiet = lead && silent !== null && (!say || say.word === '受信なし');
+    stage.dataset.notice = quiet ? 'none' : say ? say.tone : '';
+    text($('notice'), !quiet ? say?.word ?? '' : typeof silent === 'number' ? `${say ? '受信' : '速度'}なし ${silent}秒` : silent);
 
     if (v.speedFrom !== from) steady.speed.push(null, t); // ピトー管と風車の値を、1つの平均に混ぜない
     from = v.speedFrom;
@@ -130,27 +143,29 @@
     text($('speed').querySelector('span'), lead && v.speedDiffers ? '速度 不確か' : late ? '遅い' : '速度');
     text(small, lead && (v.speedDiffers || v.speedFrom === 'ピトー管') ? '' : v.speedDiffers ? '風車と差' : v.speedFrom || '');
     small.className = v.speedDiffers || v.speedFrom === '風車' ? 'odd' : '';
-    $('alt').querySelector('i').hidden = !(lead && sink && !late); // 引く操作を誘わないように、「遅い」の間は出さない
+    $('alt').querySelector('i').hidden = !(lead && sink);
     const rpm = steady.rpm.push(v.rpm, t);
     text($('rpm').querySelector('b'), rpm === null ? '—' : String(Math.round(rpm)));
     const rec = $('rec');
     text(rec, silent !== null ? (typeof silent === 'number' ? `途切れ ${silent} s` : silent) : trial.on ? '試験中' : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !(v.recording || trial.on));
-    text($('source'), trial.tag);
+    [$('source'), $('fake')].forEach((el, i) => text(el, trial.tags[i]));
     if (!holding) text($('mark'), v.marks ? `印 ${v.marks}` : '印');
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    // 「速度重視」は地図が小さいので、区域の知らせの間だけ、行き先が見えるように寄る
-    const alert = lead && look.range !== 'all' && ['toward', 'warning'].includes(say?.tone);
+    // 「速度重視」は地図が小さいので、区域へ向かっている間だけ、入る場所が見えるように寄る。中では、外がどちらか分かる広さにする
+    const tone = lead && look.range !== 'all' ? say?.tone : '';
+    const range = tone === 'toward' ? 'close' : tone === 'warning' && look.range === 'wide' ? 'near' : look.range;
     map.draw({
       now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, pins: session.demo.pins, u,
       ahead: look.warn === 'inside' ? null : ahead,
       near: at === 'near' && look.warn === 'ahead',
       smooth: lead,
-      alert,
-      cover: alert ? u * 22 : 0,
-      look: alert ? { ...look, range: 'close' } : look,
+      alert: tone === 'toward',
+      cover: lead && stage.dataset.notice ? u * 22.6 : 0,
+      tall: tone === 'warning' ? Math.min(5000, -4 * session.zone.clear) : 0,
+      look: { ...look, range },
     });
     showLean(lean, lead);
   }
@@ -248,12 +263,15 @@
 
   // 想定フライトのページ（flight.html）の枠の中では、そこから届く時刻に合わせて動く。自分では進めない。
   const remote = location.hash === '#flight' && parent !== self;
+  let settle = 0;
   function follow(t) {
     if (t < session.demo.t - 0.05) restart();
     const d = t - session.demo.t;
     if (d > 1) for (const k of Object.values(steady)) k.push(null, session.now); // 飛ぶ前の値を、平均に混ぜない
     if (d > 0.05) session.step(d);
     render();
+    clearTimeout(settle); // 止めている間は時刻が届かない。地図の範囲が変わり終わるように、もう1回描く
+    settle = setTimeout(render, 1100);
   }
   function listen() {
     document.body.classList.add('remote');
@@ -286,6 +304,7 @@
     },
   };
 
+  $('licenses').hidden = !native; // アプリに入れた部品の分なので、ブラウザでは出さない
   fillSelect($('venue'), Object.values(Venues));
   buildSettings();
   setVenue();

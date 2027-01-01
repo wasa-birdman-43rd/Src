@@ -2,12 +2,13 @@
 
 使い方：python3 apps/pilot/app/build.py 出力先.apk [--private private.js]
 
-Node.js 22以上、JDK 21、Android SDK（ANDROID_HOME）が要る。組み立ての途中のものは、build/ に作る（Gitに入らない）。
+Node.js 22以上、JDK 21、Android SDKが要る。SDKの場所を、環境変数ANDROID_HOMEに入れておく。組み立ての途中のものは、build/ に作る（Gitに入らない）。
 --private を付けたものは、公開できない資料にもとづく区域を含む。班の外へ渡さない。名前とIDを分けるので、公開用と並べて入れられる。
 """
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -17,11 +18,24 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE.parent / "web"
 BUILD = HERE / "build"
 PACKAGE = "io.github.wasa_birdman_43rd.pilot"
+PACKAGES = ["@capacitor/android", "@capacitor/core", "@capacitor-community/text-to-speech"]  # ライセンスの文を付ける部品
 PERMISSIONS = ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
 
 
-def run(*args, cwd=BUILD):
-    subprocess.run(args, cwd=cwd, check=True)
+def run(name, *args, cwd=BUILD):
+    program = shutil.which(name)  # Windowsのnpmとnpxは .cmd なので、場所を調べてから呼ぶ
+    if not program:
+        raise SystemExit(f"{name}が見つからない。Node.js 22以上が要る")
+    subprocess.run([program, *args], cwd=cwd, check=True)
+
+
+def licenses():
+    """アプリに入る部品のライセンスの文を、1つのファイルにまとめる。無ければ止まる。"""
+    parts = [(HERE / "licenses-apache.txt").read_text(encoding="utf-8")]
+    for name in PACKAGES:
+        folder = BUILD / "node_modules" / name
+        parts.append(f"{name}\n\n{(folder / 'LICENSE').read_text(encoding='utf-8')}")
+    return f"\n\n{'=' * 60}\n\n".join(parts)
 
 
 def replace(path, pattern, new):
@@ -49,6 +63,7 @@ def prepare(private):
     }
     (BUILD / "capacitor.config.json").write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
     run("npm", "ci", "--no-audit", "--no-fund")
+    (BUILD / "www" / "licenses.txt").write_text("\ufeff" + licenses(), encoding="utf-8")  # BOMが無いと文字化けする
     run("npx", "cap", "add", "android")
 
     android = BUILD / "android"
@@ -73,9 +88,12 @@ def main():
     parser.add_argument("--private", type=pathlib.Path)
     args = parser.parse_args()
     out = args.out.resolve()
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if not sdk or not pathlib.Path(sdk).is_dir():
+        raise SystemExit("環境変数ANDROID_HOMEに、Android SDKの場所を入れる（Android Studioなら、設定のAndroid SDKの欄に出ている）")
     android = prepare(args.private.resolve() if args.private else None)
     # 配布用の署名はせず、開発用の鍵で署名する。鍵は組み立てた端末ごとに違う
-    run("./gradlew", "--no-daemon", "--console=plain", "assembleDebug", cwd=android)
+    run(str(android / ("gradlew.bat" if os.name == "nt" else "gradlew")), "--no-daemon", "--console=plain", "assembleDebug", cwd=android)
     shutil.copy(android / "app/build/outputs/apk/debug/app-debug.apk", out)
     print(out)
 

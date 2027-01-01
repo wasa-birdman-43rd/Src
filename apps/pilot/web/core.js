@@ -99,8 +99,8 @@
       this.lost = 0;
       this.unreadable = false; // 長さ、種類、版のどれかが違うデータを受けた
       this.limit = site.venue.acc;
-      this.diff = site.venue.speed.diff;
-      this.diffHold = site.venue.speed.diffHold;
+      this.speed = site.venue.speed;
+      this.apart = false; // 2つの計器が食い違っている
       this.diffSince = null;
       this.rough = false; // 誤差が大きいので、位置を使っていない
       this.fineSince = null;
@@ -135,13 +135,20 @@
     }
 
     // ピトー管と風車の差が大きいまま続いているか。どちらが正しいかは決めない。
+    // 消すときは、差が十分に小さいか、片方が欠けた状態が、同じ時間だけ続くまで待つ。境目の近くで、誤った値がふつうの値に見えないように。
     differs(pitot, wind, now) {
-      if (!num(this.diff) || !num(pitot) || !num(wind) || Math.abs(pitot - wind) <= this.diff) {
-        this.diffSince = null;
-        return false;
+      const { diff, same, diffHold } = this.speed;
+      if (!num(diff)) return false;
+      const gap = num(pitot) && num(wind) ? Math.abs(pitot - wind) : 0;
+      if (this.apart ? gap > (same ?? diff) : gap <= diff) this.diffSince = null;
+      else {
+        this.diffSince ??= now;
+        if (now - this.diffSince >= diffHold) {
+          this.apart = !this.apart;
+          this.diffSince = null;
+        }
       }
-      this.diffSince ??= now;
-      return now - this.diffSince >= this.diffHold;
+      return this.apart;
     }
 
     // 古い値は必ずnullにする。最後の値を、今の値のように出さない。
@@ -552,7 +559,7 @@
         return '';
       }
       this.lost = null;
-      const c = this.clearance(v.pos);
+      const c = (this.clear = this.clearance(v.pos));
       // 発進位置のまわりは、もともと区域に近い。発進のたびに出さないように、「近い」は離れてから見る。
       const near = this.near.push(this.base && dist(v.pos, this.base) < this.zone.exempt ? Infinity : c, v.now);
       const ahead = this.entry(v, this.limit + 5);

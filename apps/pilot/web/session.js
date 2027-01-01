@@ -72,7 +72,7 @@
         const wind = this.wind.read(now);
         if (this.demo.phone) Object.assign(v, { speed: v.gs, speedFrom: num(v.gs) ? 'GPS' : null }); // 対気速度は測れない
         this.log.push(now, { ...v, windSpeed: wind?.speed });
-        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), slow: this.slow.push(v), sink: this.sink.push(v.alt, now), reception: this.reception.read(now) };
+        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), slow: this.slow.push(v), sink: this.sinking(v), reception: this.reception.read(now) };
       }
       return this.last;
     }
@@ -83,6 +83,14 @@
       this.lead = lead;
       this.zone = new Core.Zone(this.site, lead);
       if (this.last) Object.assign(this.last, { at: '', ahead: null });
+    }
+
+    // 下がり続けているか。発進すると必ず台の高さから下がるので、発進位置のまわりでは知らせない。
+    // 遅いときと、速度が分からないときも知らせない。引く操作を誘わないため。
+    sinking(v) {
+      const sink = this.sink.push(v.alt, v.now);
+      const launch = this.home && v.pos && Core.dist(this.home, v.pos) < this.site.venue.zone.exempt;
+      return sink && !launch && !this.slow.latch.value && num(v.speed) && !v.speedDiffers;
     }
 
     measure(v, d) {

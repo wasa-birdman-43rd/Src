@@ -80,8 +80,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、nearは区域の縁を太くして近いことを知らせるか、smoothは範囲をなめらかに変えるか、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, near, smooth, wind, mesh, chaser, ahead, pins, alert, cover = 0, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、nearは区域の縁を太くして近いことを知らせるか、smoothは範囲をなめらかに変えるか、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、tallは地図の縦に最低限入れる距離 [m]、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, near, smooth, wind, mesh, chaser, ahead, pins, alert, cover = 0, tall: least = 0, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -107,7 +107,7 @@
       // 「そば」では、追走する人が離れても、下の札に隠れずに入るように、範囲を広げる
       const close = look.range === 'close';
       const apart = close && chaser && last ? Core.dist(last.pos, chaser) : 0;
-      const tall = Math.max(this.site.venue.range[look.range], Math.min(1000, (apart * h) / Math.max(h * 0.2, h * 0.58 - u * 18)));
+      const tall = Math.max(this.site.venue.range[look.range], least, Math.min(1000, (apart * h) / Math.max(h * 0.2, h * 0.58 - u * 18)));
       let s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / tall;
       const ox = w / 2;
       let oy = north ? top + room / 2 : h * (close ? 0.42 : 0.68); // 進む向きが上のときは、前を広く取る
@@ -118,6 +118,7 @@
         oy = north ? (cover + end) / 2 : Math.max(h * 0.5, end - u * 7);
         s = Math.min(s, (oy - cover - u * 3) / Math.max(AHEAD, ahead1));
       }
+      const under = (close && alert) || smooth ? cover : 0; // 距離の目安を、帯の下に出す
       [s, oy] = this.glide(close || smooth, s, oy);
       const cos = Math.cos(-turn * RAD);
       const sin = Math.sin(-turn * RAD);
@@ -136,7 +137,7 @@
       else this.drawField(world, screen, s, w, h);
 
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
-      const taken = [[w - u * 18, 0, w, u * 16], [0, close && alert ? cover : 0, u * 38, (close && alert ? cover : 0) + u * 12]];
+      const taken = [[w - u * 18, 0, w, u * 16], [0, under, u * 38, under + u * 12]];
       if (look.wind === '1') taken.push([w - u * 25, u * 14, w, u * 50]);
       // 地図を引いて矢印が重なるときは、1つおき、2つおきに間引く
       const skip = Math.max(1, Math.ceil((u * 6.5) / (s * 5560)));
@@ -198,8 +199,8 @@
         // 機体と重なるほど引いた地図では出さない
         if (!own || Math.hypot(q[0] - own[0], q[1] - own[1]) > u * 7) this.drawChaser(...q);
       }
-      this.drawNorth(w - u * 10, u * 10, -turn * RAD);
-      this.drawScale(s, h, close && alert ? cover : 0);
+      this.drawNorth(w - u * 10, (smooth ? cover : 0) + u * 10, -turn * RAD);
+      this.drawScale(s, h, under);
       if (look.wind === '1') this.drawWind(w - u * 11, u * 31, wind, turn);
     }
 

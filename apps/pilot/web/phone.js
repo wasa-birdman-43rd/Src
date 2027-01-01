@@ -8,6 +8,7 @@
   const Frame = node ? require('./frame.js') : root.Frame;
   const { num } = Core;
   const RAD = Math.PI / 180;
+  const START = 20; // この誤差 [m] より良くなるまで、場所を決めない【仮】
 
   // 画面に垂直な向きを除いた、左右の傾き [度]。右が下で正。beta、gammaはDeviceOrientationの角度、
   // angleは画面の回転（縦置きで0）。スマホをどれだけ寝かせて置いても、左右の傾きだけを取り出す。
@@ -23,7 +24,7 @@
   class Phone {
     constructor(site, clock = () => Date.now() / 1000) {
       const { venue, proj } = site;
-      Object.assign(this, { site, clock, phone: true, t: 0, seq: 0, marks: 0, done: false, speed: 0, before: [], events: {}, pins: [], gain: 1, count: 0, fresh: null, zero: 0, leaning: null });
+      Object.assign(this, { site, clock, phone: true, t: 0, seq: 0, marks: 0, done: false, speed: 0, before: [], events: {}, pins: [], gain: 1, count: 0, fresh: null, zero: 0, leaning: null, skew: 0, lates: [], acc: null });
       // スマホの測位は1秒に1回くらいで、誤差も大きい。計測基板より長く待ち、粗い値も使う
       this.relax = { stale: { ...venue.stale, position: 4 }, acc: 60 };
       if (venue.base) Object.assign(this, { from: proj.toXY(venue.base), dir: venue.base.dir });
@@ -36,43 +37,72 @@
 
     // 測位の結果。{ lat, lon, acc, gs, track, at }。gsとtrackは無ければnull、atは測った時刻 [s]
     fix(f) {
-      if (!num(f.lat) || !num(f.lon)) return;
+      if (!num(f.lat) || !num(f.lon) || this.stale(f.at)) return;
+      const acc = num(f.acc) ? f.acc : 0;
+      this.acc = acc;
       if (!this.local) {
+        // 測り始めは誤差が大きく、後から大きく動く。落ち着くまでは、場所も向きも決めない
+        if (acc > START) return;
         // 会場の地図の中にいれば、そのままの場所で動かす。外なら、今いる場所を発進位置とみなす
         const { sw, ne } = this.site.venue.all;
         this.real = f.lat > sw.lat && f.lat < ne.lat && f.lon > sw.lon && f.lon < ne.lon;
         this.local = this.real ? this.site.proj : Core.makeProj({ lat: f.lat, lon: f.lon });
-        this.first = this.raw = this.heel = this.local.toXY(f);
+        this.raw = this.local.toXY(f);
         this.p = this.real ? this.raw : this.from;
         this.turn = this.real ? 0 : null; // 動き出した向きを、発進の向きに合わせるために回す角度
+        this.first = { p: this.raw, acc };
+        this.hop = { p: this.raw, acc, at: f.at };
       }
       const raw = this.local.toXY(f);
-      const step = Core.dist(this.raw, raw);
-      const dt = num(this.at) ? f.at - this.at : 0;
       const gain = this.real ? 1 : this.gain;
+      const { gs, track } = this.motion(f, raw, acc);
       if (this.real) this.p = raw;
       else if (this.turn === null) {
-        const far = Core.dist(this.first, raw);
-        this.p = Core.move(this.from, this.dir, far * gain);
-        if (far > Math.max(15, num(f.acc) ? f.acc : 0)) this.turn = this.dir - Core.bearing(this.first, raw);
-      } else this.p = Core.move(this.p, Core.bearing(this.raw, raw) + this.turn, step * gain);
-      const gs = num(f.gs) ? f.gs : dt > 0 ? step / dt : null;
-      // 進んでいる向きが届かない端末では、4 m以上離れた点からの向きを使う。近い点では、誤差で向きが回る
-      if (Core.dist(this.heel, raw) > 4) {
-        this.way = Core.bearing(this.heel, raw);
-        this.heel = raw;
-      }
-      const track = num(f.track) ? f.track : this.way ?? null;
+        // 止まっている間と、誤差がはっきり良くなったときは、動き出す点を置き直す
+        if ((num(f.gs) && f.gs < 0.7) || acc < this.first.acc * 0.7) this.first = { p: raw, acc };
+        const far = Core.dist(this.first.p, raw);
+        const sure = far > Math.max(15, this.first.acc + acc);
+        this.p = Core.move(this.from, this.dir, num(f.gs) || sure ? far * gain : 0);
+        if (sure) this.turn = this.dir - Core.bearing(this.first.p, raw);
+      } else this.p = Core.move(this.p, Core.bearing(this.raw, raw) + this.turn, Core.dist(this.raw, raw) * gain);
       this.raw = raw;
-      this.at = f.at;
       this.count++;
       this.speed = (gs ?? 0) * gain;
       this.fresh = {
         gs: num(gs) ? gs * gain : null,
         track: this.turn === null ? this.dir : num(track) ? Core.norm360(track + this.turn) : null,
         acc: f.acc,
-        age: Math.max(0, Math.min(2.5, this.clock() - f.at)),
+        age: Math.max(0, Math.min(2.5, this.clock() - f.at - this.skew)),
       };
+    }
+
+    // 古い測位か。始めた直後に、前に測った位置が届くことがある。
+    // 新しい測位が3回続けて古く見えるなら、端末の時計がずれているとみなし、その分を引く
+    stale(at) {
+      const late = this.clock() - at - this.skew;
+      if (late <= 4) {
+        this.lates = [];
+        return false;
+      }
+      if (!this.lates.length || at > this.lates.at(-1).at) this.lates.push({ at, late });
+      if (this.lates.length < 3) return true;
+      this.skew += Math.min(...this.lates.map((k) => k.late));
+      this.lates = [];
+      return false;
+    }
+
+    // 対地速度と、進んでいる向き。届かない端末では、両方の誤差を超えて離れた2点から求める。近い点では、止まっていても動いて見える
+    motion(f, raw, acc) {
+      const { hop } = this;
+      const dt = f.at - hop.at;
+      const far = Core.dist(hop.p, raw);
+      if (dt >= 3 && far > Math.max(4, hop.acc + acc)) {
+        this.guess = { gs: far / dt, track: Core.bearing(hop.p, raw), at: f.at };
+        this.hop = { p: raw, acc, at: f.at };
+      } else if (dt > 15) this.hop = { p: raw, acc, at: f.at };
+      const old = this.guess && f.at - this.guess.at < 15 ? this.guess : {};
+      const gs = num(f.gs) ? f.gs : old.gs ?? null;
+      return { gs: num(gs) && gs < 0.5 ? 0 : gs, track: num(f.track) ? f.track : old.track ?? null }; // 0.5 m/s未満は、止まっているときの揺れとみなす
     }
 
     tilt(roll) {
@@ -101,7 +131,7 @@
       const seq = this.seq++;
       const wave = (a, b) => 0.6 * Math.sin(this.t / a) + 0.4 * Math.sin(this.t / b);
       const out = [
-        Frame.encodeFlight({ seq, t, alt: 3 + 0.5 * wave(4.1, 1.7), rpm: 92 + 4 * wave(7, 2.3), marks: this.marks }),
+        Frame.encodeFlight({ seq, t, alt: 3 + 0.15 * wave(4.1, 1.7), rpm: 92 + 4 * wave(7, 2.3), marks: this.marks }),
         Frame.encodeMotion({ seq, t, roll: num(this.leaning) ? this.leaning - this.zero : null }),
       ];
       if (this.fresh) out.push(Frame.encodePosition({ seq: this.count, fix: 1, ...this.fresh, ...this.site.proj.toLL(this.p) }));
@@ -116,9 +146,18 @@
     constructor({ button, level, rate, changed }) {
       Object.assign(this, { button, rate, changed, on: false, demo: null, trouble: '' });
       button.onclick = () => (this.on ? this.stop() : this.start());
-      level.onclick = () => this.demo?.level();
+      // 合わせた水平は、会場を替えても残す
+      level.onclick = () => {
+        this.demo?.level();
+        this.zero = this.demo?.zero ?? 0;
+      };
+      this.zero = 0;
       this.level = level;
-      this.lean = (e) => this.demo?.tilt(rollOf(e.beta, e.gamma, screen.orientation?.angle ?? 0));
+      this.lean = (e) => {
+        const roll = rollOf(e.beta, e.gamma, screen.orientation?.angle ?? 0);
+        if (roll !== null) this.leanAt = Date.now();
+        this.demo?.tilt(roll);
+      };
       document.addEventListener('visibilitychange', () => this.on && this.awake());
       this.show();
     }
@@ -126,6 +165,7 @@
     async start() {
       this.on = true;
       this.trouble = '';
+      this.leanAt = Date.now();
       this.rate.value = '5'; // 歩く速さ（約1.4 m/s）が、飛ぶ速さ（約7 m/s）になる
       // iPhoneでは、ボタンを押したときに許可を求める決まりがある
       const ask = self.DeviceOrientationEvent?.requestPermission?.().catch(() => '');
@@ -166,6 +206,7 @@
     // 場面の代わりに使うデータ。会場を替えたら作り直す
     make(site) {
       this.demo = new Phone(site);
+      this.demo.zero = this.zero;
       return this.demo;
     }
 
@@ -184,12 +225,16 @@
       return Math.min(10, seconds); // 止まっていた間の古い位置を、新しいとみなさないように、時計を進める
     }
 
-    // 画面に出し続ける札
-    get tag() {
-      if (!this.on) return '偽データ';
-      if (this.trouble) return this.trouble;
-      if (!this.demo?.count) return '位置を待っている';
-      return `GPS${this.demo.real ? '' : '（場所は見立て）'}・高度と回転は偽`;
+    // 画面に出し続ける札。どこから来た値かと、本物でない値
+    get tags() {
+      if (!this.on) return ['偽データ', ''];
+      const d = this.demo;
+      const limit = d?.local ? d.relax.acc : START;
+      let from = `GPS${d?.real ? '' : `${this.rate.value === '1' ? '' : ` 動き${this.rate.value}倍`}（場所は見立て）`}`;
+      if (this.trouble) from = this.trouble;
+      else if (d?.acc > limit) from = `位置の誤差が大きい（約${d.acc < 1000 ? `${Math.round(d.acc)} m` : `${(d.acc / 1000).toFixed(1)} km`}）`;
+      else if (!d?.count) from = '位置を待っている';
+      return [from, `高度と回転は偽${Date.now() - this.leanAt > 3000 ? '・傾きが使えない' : ''}`];
     }
   }
 
