@@ -118,8 +118,11 @@ class Reply {
     void set_result(const char* result) {
         size_ = 0;
         too_long_ = false;
+        ok_ = std::string_view(result) == "ok";
         append("$%lu %s", static_cast<unsigned long>(number_), result);
     }
+
+    bool ok() const { return ok_; }
 
     void add(const char* key, long long value) { append(" %s=%lld", key, value); }
     // 値に、空白と $ と * を含めない。
@@ -153,6 +156,7 @@ class Reply {
     char line_[kMaxLine + 2] = {};  // 改行と終端の分を足す
     std::size_t size_ = 0;
     bool too_long_ = false;
+    bool ok_ = true;
 };
 
 }  // namespace usb

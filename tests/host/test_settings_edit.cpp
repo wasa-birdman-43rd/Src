@@ -14,9 +14,9 @@ constexpr Settings kSettings = {{
     {8000, 6000, 9800, -1, 400, 400, 1300, 1000},
 }};
 
-std::string listed(const AxisSettings& axis) {
+std::string get(const Settings& draft, const std::string& arguments) {
     usb::Reply reply(1);
-    add_items(reply, axis);
+    list(reply, draft, {1, "get", arguments});
     const std::string line(reply.finish());
     return line.substr(0, line.rfind('*'));
 }
@@ -26,17 +26,18 @@ std::string set(Settings& draft, const std::string& arguments) {
 }
 
 void test_get() {
-    check(listed(kSettings.axis[kElevator]) ==
+    check(get(kSettings, "axis=elevator") ==
               "$1 ok center=8000 lower=6000 upper=9800 direction=-1 stick_plus=400 "
               "stick_minus=400 trim_range=1300 launch_trim=1000",
           "1軸の全部の項目を、名前を付けて返す");
+    check(get(kSettings, "") == "$1 err code=bad_argument", "軸の無い要求を断る");
 }
 
 void test_set() {
     Settings draft{};
     bool accepted = true;
     for (int axis = 0; axis < kAxisCount; ++axis) {
-        for (const SettingsItem& item : kSettingsItems) {
+        for (const auto& item : kAxisItems) {
             const int value = kSettings.axis[axis].*item.value;
             accepted &=
                 set(draft, std::string("axis=") + (axis == 0 ? "rudder" : "elevator") +

@@ -19,16 +19,29 @@ inline std::uint16_t to_code(double ratio) {
     return static_cast<std::uint16_t>(std::lround(std::clamp(ratio, 0.0, 0.99999) * 65536));
 }
 
+// 校正で取り込む1点
+struct Point {
+    std::uint16_t wiper;
+    std::uint16_t rtn;
+};
+
 inline Point calibrate(double position) {
     const Ratios r = solve_joystick(position, Wiring::kGood);
     return {to_code(r.wiper), to_code(r.rtn)};
 }
 
+// 操縦桿を−の端、中立、＋の端へ倒したときの模型の位置から、軸の設定を作る。
+inline AxisSettings make_axis(double minus, double center, double plus, std::uint16_t gain,
+                              std::uint16_t softness) {
+    const Point a = calibrate(minus), b = calibrate(center), c = calibrate(plus);
+    return {a.wiper, a.rtn, b.wiper, b.rtn, c.wiper, c.rtn, 100, 200, gain, softness};
+}
+
 // 試験用の設定。エレベーターは向きを逆にし、操舵感も変えて、取り違えを見つける。
 inline Settings make_settings() {
     Settings s{};
-    s.axis[kRudder] = {calibrate(0), calibrate(0.5), calibrate(1), 1, 100, 200, 10000, 0};
-    s.axis[kElevator] = {calibrate(0), calibrate(0.5), calibrate(1), -1, 100, 200, 8000, 3000};
+    s.axis[kRudder] = make_axis(0, 0.5, 1, 10000, 0);
+    s.axis[kElevator] = make_axis(1, 0.5, 0, 8000, 3000);
     s.trim = kDefaultTrim;
     return s;
 }

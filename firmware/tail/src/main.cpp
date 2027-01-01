@@ -4,7 +4,6 @@
 #include <atomic>
 #include <cmath>
 #include <optional>
-#include <string_view>
 
 #include "board/safe_state.hpp"
 #include "drivers/ics_uart.hpp"
@@ -16,6 +15,8 @@
 #include "logic/settings.hpp"
 #include "logic/settings_edit.hpp"
 #include "logic/steering.hpp"
+#include "platform/request_box.hpp"
+#include "platform/settings_commit.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
 #include "platform/usb_service.hpp"
@@ -46,12 +47,8 @@ struct ServoState {
     std::atomic<bool> fault = false;
 } servo_state[core::kAxisCount];
 
-// 整備モードの要求。USBの側が要求を書き、操舵のタスクが、番号をそろえて答える。
-std::atomic<tail::MaintenanceRequest> maintenance_request;
-std::atomic<const char*> maintenance_answer = nullptr;
-std::atomic<std::uint8_t> maintenance_answered = 0;
+platform::RequestBox<tail::MaintenanceRequest> maintenance_requests;
 std::atomic<bool> in_maintenance = false;
-static_assert(decltype(maintenance_request)::is_always_lock_free);
 
 // 位置を送って動かす。送るものが無ければ、動かさずに位置だけを読む。
 void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
@@ -65,55 +62,16 @@ void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
     if (!position) ++servo_state[axis].no_reply;
 }
 
-// 新しい要求があれば行う。通常へ戻る時刻になったら、再起動する。
-void update_maintenance(tail::Maintenance& maintenance, core::TimeUs now) {
-    const tail::MaintenanceRequest request = maintenance_request;
-    if (request.sequence != maintenance_answered) {
-        maintenance_answer = maintenance.handle(request, now);
-        maintenance_answered = request.sequence;
-    }
-    if (maintenance.restart_required(now)) esp_restart();
-}
-
-// USBの側から呼ぶ。操舵のタスクが答えるまで待つ。
-const char* request_maintenance(const usb::Request& usb_request) {
-    static std::uint8_t sequence = 0;
-    std::optional<tail::MaintenanceRequest> request = tail::parse_maintenance(usb_request);
-    if (!request) return "err code=unknown_command";
-    request->sequence = ++sequence;
-    maintenance_request = *request;
-    for (int i = 0; i < 10; ++i) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        if (maintenance_answered == sequence) return maintenance_answer;
-    }
-    return "err code=no_answer";
-}
-
-// 仮の設定を保存する。使うのは、整備モードを抜けて再起動した後。
-const char* save_draft() {
-    const char* result = tail::check_draft(draft);
-    if (std::string_view(result) != "ok") return result;
-    platform::extend_task_watchdog();
-    platform::SettingsNvs storage;
-    // 例外（R3）：NVSがメモリを確保する。整備モードの中だけで、この後は必ず再起動する。
-    return settings::save(storage, owner, draft) ? "ok" : "err code=save_failed";
-}
-
 // helloとstatusのほかの要求に答える。
 void handle(const usb::Request& request, usb::Reply& reply) {
-    if (request.command == "get") {
-        const std::optional<int> axis = usb::axis_of(request);
-        if (!axis) return reply.set_result("err code=bad_argument");
-        return tail::add_items(reply, draft.axis[*axis]);
-    }
-    const char* result = request_maintenance(request);
-    if (std::string_view(result) != "ok") return reply.set_result(result);
+    if (request.command == "get") return tail::list(reply, draft, request);
+    const std::optional<tail::MaintenanceRequest> wanted = tail::parse_maintenance(request);
+    reply.set_result(wanted ? maintenance_requests.ask(*wanted) : "err code=unknown_command");
+    if (!reply.ok()) return;
     if (request.command == "set") reply.set_result(tail::edit(draft, request));
     if (request.command == "commit") {
-        const core::TimeUs started_at = esp_timer_get_time();
-        reply.set_result(save_draft());
-        // 操舵のタスクが止まる時間は、これより短い。実機で測るために返す。
-        reply.add("save_ms", (esp_timer_get_time() - started_at) / 1000);
+        reply.set_result(tail::check_draft(draft));
+        if (reply.ok()) platform::commit_settings(owner, draft, reply);
     }
 }
 
@@ -125,7 +83,10 @@ void steering_task(void*) {
                    platform::restarted_by_fault(), esp_timer_get_time());
     static tail::Maintenance maintenance(steering);
     steering_control.run_periodic(10, [](core::TimeUs now) {
-        update_maintenance(maintenance, now);
+        maintenance_requests.serve([&](const tail::MaintenanceRequest& request) {
+            return maintenance.handle(request, now);
+        });
+        if (maintenance.restart_required(now)) esp_restart();
         in_maintenance = steering.holding();
         const tail::Output output = steering.step(now);
         // 残したRAMの値を次の起動で使えるように、パニックとして再起動する（2027-01-01決定）。

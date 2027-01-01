@@ -18,5 +18,8 @@ CONFIG_RTC_CLK_SRC_INT_RC=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_SPI_MASTER_IN_IRAM=y
 
+# 壊れた設定の読み直し（NVS）を app_main のタスクで行うので、スタックを既定の3584から増やす
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
 # 内蔵のタスクWDTは、操舵のタスクだけを見張る設定で、アプリから始める
 CONFIG_ESP_TASK_WDT_INIT=n

@@ -40,6 +40,10 @@ class Steering {
 
     StickCommand step(const InputState& input, TimeUs now);
 
+    // 整備モードに入る。再起動するまで、両軸を0・無効にする。
+    void stop() { stopped_ = true; }
+    bool stopped() const { return stopped_; }
+
     // trueなら、設定をNVSから読み直し、InputMonitorとSteeringのbegin()を呼び直す。
     bool settings_corrupted() const { return settings_corrupted_; }
     AxisPhase phase(int axis) const { return axes_[axis].phase; }
@@ -55,7 +59,9 @@ class Steering {
 
     core::Sealed<Settings> settings_{};
     bool settings_corrupted_ = false;
+    bool stopped_ = false;
     Axis axes_[kAxisCount];
+    TimeUs began_at_ = 0;
     TimeUs last_step_at_ = 0;
 };
 

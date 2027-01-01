@@ -78,7 +78,7 @@ class BoardUsbTest(unittest.TestCase):
                 "maint_exit",
             ],
         )
-        self.assertIn("動かせない: cannot_move", shown)
+        self.assertTrue(any(line.startswith("動かせない: cannot_move") for line in shown))
         self.assertIn("止めた。ラダー 7605、エレベーター 7950", shown)
 
     def test_maintenance_keeps_alive(self):
@@ -103,11 +103,12 @@ class BoardUsbTest(unittest.TestCase):
             return next(typed)
 
         board_usb.maintain(board, restarted, shown.append)
-        self.assertIn("止められない: not_in_maintenance", shown)
+        self.assertTrue(any(line.startswith("止められない: not_in_maintenance") for line in shown))
 
     def test_maintenance_refused(self):
         board = FakeBoard(refuse=True)
-        self.assertEqual(board_usb.maintain(board, lambda _: self.fail("聞かない"), lambda _: None), 1)
+        with self.assertRaises(board_usb.Refused):
+            board_usb.maintain(board, lambda _: self.fail("聞かない"), lambda _: None)
         self.assertEqual(board.commands, ["maint_enter"])
 
     def test_maintenance_closed_input(self):
@@ -116,7 +117,8 @@ class BoardUsbTest(unittest.TestCase):
         def closed(_):
             raise EOFError
 
-        self.assertEqual(board_usb.maintain(board, closed, lambda _: None), 0)
+        with self.assertRaises(EOFError):
+            board_usb.maintain(board, closed, lambda _: None)
         self.assertEqual(board.commands[-1], "maint_exit")
 
 
@@ -155,13 +157,15 @@ class FakeBoard:
         return line
 
 
-class FakeTail(FakeBoard):
-    """設定の読み書きに答えるTailの代わり。再起動で、保存した設定に戻る。"""
+class FakeSettings(FakeBoard):
+    """設定の読み書きに答える基板の代わり。再起動で、保存した設定に戻る。"""
+
+    name = "tail"
+    items = {"center": "7500", "lower": "6300", "upper": "8700"}
 
     def __init__(self):
         super().__init__()
-        items = {"center": "7500", "lower": "6300", "upper": "8700"}
-        self.saved = {"rudder": dict(items), "elevator": dict(items)}
+        self.saved = {group: dict(self.items) for group in board_usb.GROUPS[self.name]}
         self.draft = copy.deepcopy(self.saved)
         self.maintenance = False
         self.broken_flash = False
@@ -171,7 +175,7 @@ class FakeTail(FakeBoard):
         name, _, arguments = command.partition(" ")
         given = dict(pair.split("=") for pair in arguments.split())
         if name == "hello":
-            return "ok board=tail mac=f0f5bd000001 version=0123abc settings_version=1"
+            return f"ok board={self.name} mac=f0f5bd000001 version=0123abc settings_version=1"
         if name == "get":
             return "ok " + " ".join(f"{k}={v}" for k, v in self.draft[given["axis"]].items())
         if name == "status":
@@ -191,6 +195,8 @@ class FakeTail(FakeBoard):
             if not self.broken_flash:
                 self.saved = copy.deepcopy(self.draft)
             return "ok save_ms=12"
+        elif name == "cal_capture":
+            return self.capture(**given)
         elif name == "maint_exit":
             self.restart_after = 2  # 実機と同じく、答えてから少し後に再起動する
         return "ok"
@@ -198,9 +204,10 @@ class FakeTail(FakeBoard):
 
 class WriteSettingsTest(unittest.TestCase):
     def setUp(self):
-        self.board = FakeTail()
+        self.board = FakeSettings()
         self.before = copy.deepcopy(self.board.saved)
-        values = board_usb.request(self.board, "hello") | board_usb.read_settings(self.board)
+        values = board_usb.request(self.board, "hello")
+        values |= board_usb.read_settings(self.board, "tail")
         self.text = "# 控え\n" + "".join(f"{key}={value}\n" for key, value in values.items())
         self.shown = []
         self.board.commands.clear()
@@ -249,6 +256,72 @@ class WriteSettingsTest(unittest.TestCase):
         text = self.text.replace("rudder.center=7500", "rudder.center=7550")
         self.assertEqual(self.write(text), 1)
         self.assertIn("違う", self.shown[-1])
+
+
+class FakeCockpit(FakeSettings):
+    """校正に答えるCockpitの代わり。refusalsの分だけ断る。"""
+
+    name = "cockpit"
+    items = {"minus": "0", "center": "0", "plus": "0"}
+
+    def __init__(self):
+        super().__init__()
+        self.refusals = []
+
+    def capture(self, axis, point):
+        if self.refusals:
+            return f"err code={self.refusals.pop()}"
+        self.draft[axis][point] = {"minus": "5000", "center": "27000", "plus": "50000"}[point]
+        return "ok"
+
+
+class CalibrateTest(unittest.TestCase):
+    def calibrate(self, answers):
+        """answersは、y/nの質問への答え。Enterを待つ所では、何も打たない。"""
+        self.board = FakeCockpit() if not hasattr(self, "board") else self.board
+        answers, self.asked, self.shown = iter(answers), [], []
+
+        def read(prompt):
+            self.asked.append(prompt)
+            return next(answers) if "(y/n)" in prompt else ""
+
+        return board_usb.calibrate(self.board, read, self.shown.append)
+
+    def test_both(self):
+        self.assertEqual(self.calibrate("yyy"), 0)
+        wanted = {"minus": "5000", "center": "27000", "plus": "50000"}
+        self.assertEqual(self.board.saved["rudder"], wanted)
+        self.assertEqual(self.board.saved["elevator"], wanted)
+        actions = [prompt for prompt in self.asked if "Enter" in prompt]
+        for prompt, word in zip(actions, ("左", "離", "右", "前", "離", "手前"), strict=True):
+            self.assertIn(word, prompt)
+        captured = [command for command in self.board.commands if "cal_capture" in command]
+        for command, point in zip(captured, ("minus", "center", "plus") * 2, strict=True):
+            self.assertIn(f"point={point}", command)
+        self.assertIn("  rudder.minus: 0 → 5000", self.shown)
+
+    def test_one_axis(self):
+        self.assertEqual(self.calibrate("nyy"), 0)
+        self.assertEqual(self.board.saved["rudder"], FakeCockpit.items)
+        self.assertEqual(self.board.saved["elevator"]["plus"], "50000")
+
+    def test_retry(self):
+        self.board = FakeCockpit()
+        self.board.refusals = ["not_on_battery", "unstable"]
+        self.assertEqual(self.calibrate("yny"), 0)
+        self.assertEqual(self.board.saved["rudder"]["minus"], "5000")
+        self.assertEqual(len([line for line in self.shown if "取り込めない" in line]), 2)
+
+    def test_ended_by_board(self):
+        self.board = FakeCockpit()
+        self.board.refusals = ["not_in_maintenance"]
+        with self.assertRaises(board_usb.Refused):
+            self.calibrate("y")
+
+    def test_not_saved(self):
+        self.assertEqual(self.calibrate("yyn"), 1)
+        self.assertNotIn("commit", self.board.commands)
+        self.assertEqual(self.board.commands[-1], "maint_exit")
 
 
 if __name__ == "__main__":

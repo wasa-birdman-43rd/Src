@@ -7,11 +7,7 @@
 namespace cockpit {
 namespace {
 
-// 自己診断の設計値と、許す差（Cockpit仕様 §8.5）。差は仮（OPEN-04）。
-constexpr float kSelfTestDesignA = 0.3377f * kFullScale;
-constexpr float kSelfTestDesignB = 0.6623f * kFullScale;
-constexpr float kSelfTestWide = 0.012f * kFullScale;    // 記録する前
-constexpr float kSelfTestNarrow = 0.004f * kFullScale;  // 記録した後
+constexpr float kSelfTestNarrow = 0.004f * kFullScale;  // 仮（OPEN-04）。記録した後に許す差
 constexpr float kGroundLimit = 0.002f * kFullScale;
 
 // 仮（OPEN-14）。
@@ -31,14 +27,15 @@ bool self_tests_ok(const Settings& s, const AdcCycle& cycle) {
     return (is_bad(cycle, kGroundA) || cycle.code[kGroundA] <= kGroundLimit) &&
            (is_bad(cycle, kGroundB) || cycle.code[kGroundB] <= kGroundLimit) &&
            (is_bad(cycle, kSelfTestA) ||
-            self_test_ok(cycle.code[kSelfTestA], s.self_test_a, kSelfTestDesignA)) &&
+            self_test_ok(cycle.code[kSelfTestA], s.self_test.a, kSelfTestDesignA)) &&
            (is_bad(cycle, kSelfTestB) ||
-            self_test_ok(cycle.code[kSelfTestB], s.self_test_b, kSelfTestDesignB));
+            self_test_ok(cycle.code[kSelfTestB], s.self_test.b, kSelfTestDesignB));
 }
 
 InputFault check_position(const AxisSettings& s, float wiper, float rtn) {
-    if (wiper > s.high.wiper + kWindowMargin) return InputFault::kTooHigh;
-    if (wiper < s.low.wiper - kWindowMargin) return InputFault::kTooLow;
+    const auto [low, high] = std::minmax(s.minus, s.plus);
+    if (wiper > high + kWindowMargin) return InputFault::kTooHigh;
+    if (wiper < low - kWindowMargin) return InputFault::kTooLow;
     const float expected = expected_rtn(s, wiper);
     if (std::abs(rtn - expected) > kRtnTolerance * expected) return InputFault::kRtn;
     return InputFault::kNone;
@@ -70,7 +67,8 @@ void InputMonitor::begin(const Settings& settings, TimeUs now) {
 }
 
 // この周期に、両軸を候補にする（または候補のまま続ける）ADCの異常があったか。
-bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled) {
+bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled,
+                                 TimeUs now) {
     int bad = 0;
     bool burst = false;
     for (int frame = 0; frame < kAdcFrameCount; ++frame) {
@@ -88,6 +86,7 @@ bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool 
     const bool severe = stalled || cycle.device_fault || !self_tests_ok(s, cycle);
     if (!adc_candidate_) {
         adc_candidate_ = severe || burst || bad_total_ >= kMaxBadInWindow;
+        adc_candidate_since_ = now;
         adc_clean_samples_ = 0;
         return adc_candidate_;
     }
@@ -121,8 +120,8 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
                              bool adc_disturbed, TimeUs fault_at, TimeUs now) {
     Axis& axis = axes_[index];
     AxisInput& out = state_.axis[index];
-    const int wiper_frame = index == kRudder ? kRudderWiper : kElevatorWiper;
-    const int rtn_frame = index == kRudder ? kRudderRtn : kElevatorRtn;
+    const int wiper_frame = wiper_result(index);
+    const int rtn_frame = rtn_result(index);
     const float value = cycle.code[wiper_frame];
 
     if (!adc_disturbed && (is_bad(cycle, wiper_frame) || is_bad(cycle, rtn_frame))) {
@@ -174,7 +173,7 @@ const InputState& InputMonitor::step(const AdcCycle& cycle, TimeUs now) {
     state_.settings_ok = settings_.open(settings);
     if (!state_.settings_ok) return state_;
 
-    const bool disturbed = adc_disturbed(settings, cycle, stalled);
+    const bool disturbed = adc_disturbed(settings, cycle, stalled, now);
     for (int i = 0; i < kAxisCount; ++i) {
         if (!is_valid(settings.axis[i])) continue;  // 未校正の軸は、候補のまま使わない
         step_axis(settings.axis[i], i, cycle, disturbed, stalled ? previous : now, now);

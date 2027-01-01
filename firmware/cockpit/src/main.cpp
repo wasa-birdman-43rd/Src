@@ -1,13 +1,23 @@
 // Cockpit操舵基板のファームウェア。
 //
-// 操舵の判断は動いているが、ADCとCANが未実装なので、指令は0のままで、どこへも送らない。
+// 操縦桿を読んで操舵指令を決めるところまで動く。CANが未実装なので、指令はどこへも送らない。
+#include <atomic>
 #include <optional>
 
 #include "board/safe_state.hpp"
+#include "drivers/adc_spi.hpp"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "logic/adc_average.hpp"
+#include "logic/ads7038.hpp"
+#include "logic/input_monitor.hpp"
+#include "logic/maintenance.hpp"
 #include "logic/settings.hpp"
+#include "logic/settings_edit.hpp"
 #include "logic/steering.hpp"
+#include "platform/latest.hpp"
+#include "platform/request_box.hpp"
+#include "platform/settings_commit.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
 #include "platform/usb_service.hpp"
@@ -16,32 +26,188 @@ namespace {
 
 constexpr char kTag[] = "cockpit";
 
-platform::Task steering_control, monitor_control;
+platform::Task input_control, steering_control, monitor_control;
 
-// 起動時に読み、タスクを始めた後は変えない。
-std::optional<settings::Loaded<cockpit::Settings>> stored;
+settings::Owner owner;                                      // 起動時に読む
+std::optional<settings::Loaded<cockpit::Settings>> stored;  // app_mainのタスクだけが触る
+cockpit::Settings draft{};  // USBで変える仮の設定。同上。操舵には使わない
+
+// 操舵に使う設定。app_mainのタスクが書く。版が変わったら、各タスクが始めからやり直す。
+platform::Latest<cockpit::Settings> active_settings;
+
+// ADC・入力のタスクが書く。
+platform::Latest<cockpit::AdcAverage> latest_average;
+platform::Latest<cockpit::InputState> latest_input;
+std::atomic<std::uint32_t> adc_begin_count = 0;
+std::atomic<std::uint32_t> adc_bad_frames = 0;
+
+platform::RequestBox<cockpit::MaintenanceRequest> maintenance_requests;
+
+// 操舵制御のタスクが書く。
+struct SteeringStatus {
+    cockpit::AxisPhase phase[core::kAxisCount];
+    std::int16_t stick[core::kAxisCount];
+};
+platform::Latest<SteeringStatus> latest_steering;
+std::atomic<bool> settings_corrupted = false;
+std::atomic<bool> in_maintenance = false;
+
+// ADCから1回分を読み、入力を検査する。異常が続けば、ADCを初期化し直す。
+void read_stick(cockpit::AdcSpi& spi, cockpit::Ads7038& adc, cockpit::InputMonitor& monitor,
+                core::TimeUs now) {
+    static cockpit::AdcAverager averager;
+    static unsigned settings_version = 0;
+    const cockpit::AdcCycle cycle = adc.step(spi, now);
+    // 起動したときは、ADCの最初の初期化が終わるまで検査を始めない。
+    if (settings_version == 0 && adc.initializing()) return;
+    if (const unsigned version = active_settings.version(); version != settings_version) {
+        monitor.begin(active_settings.read(), now);
+        settings_version = version;
+    }
+    if (const auto average = averager.add(cycle)) latest_average.write(*average);
+    latest_input.write(monitor.step(cycle, now));
+    if (monitor.adc_failed(now) && now - adc.began_at() >= cockpit::kConfirmUs) adc.begin(now);
+    adc_begin_count = adc.begin_count();
+    adc_bad_frames = adc.bad_frame_count();
+}
+
+void input_task(void*) {
+    static cockpit::AdcSpi spi;
+    spi.begin();
+    static cockpit::Ads7038 adc;
+    adc.begin(esp_timer_get_time());
+    static cockpit::InputMonitor monitor;
+    input_control.run_periodic(1, [](core::TimeUs now) { read_stick(spi, adc, monitor, now); });
+}
 
 void steering_task(void*) {
     static cockpit::Steering steering;
-    steering.begin(stored ? stored->value : cockpit::Settings{}, platform::restarted_by_fault(),
-                   esp_timer_get_time());
+    static cockpit::Maintenance maintenance(steering);
+    static unsigned settings_version = 0;
     steering_control.run_periodic(10, [](core::TimeUs now) {
-        // 仮。ADCが未実装なので、入力は始まらず、両軸とも0・無効のままになる。
-        // 設定が壊れたときの読み直しは、ADC・入力タスクと一緒に作る。
-        steering.step(cockpit::InputState{}, now);
+        maintenance_requests.serve([&](const cockpit::MaintenanceRequest& request) {
+            return maintenance.handle(request, now);
+        });
+        if (maintenance.restart_required(now)) esp_restart();
+        in_maintenance = steering.stopped();
+        if (const unsigned version = active_settings.version(); version != settings_version) {
+            // 中立待ちを省けるのは、起動したときだけ。
+            const bool skip_neutral = settings_version == 0 && platform::restarted_by_fault();
+            steering.begin(active_settings.read(), skip_neutral, now);
+            settings_version = version;
+        }
+        const cockpit::StickCommand command = steering.step(latest_input.read(), now);
+        settings_corrupted = steering.settings_corrupted();
+        SteeringStatus status{};
+        for (int i = 0; i < core::kAxisCount; ++i) {
+            status.phase[i] = steering.phase(i);
+            status.stick[i] = command.stick[i];
+        }
+        latest_steering.write(status);
     });
 }
 
-// 外部WDTの条件にするタスクを渡す。ADC・入力、CAN送信、トリム入力も、作るときに加える。
-void monitor_task(void*) { platform::run_monitor(monitor_control, steering_control); }
+// 外部WDTの条件にするタスクを渡す。CAN送信とトリム入力も、作るときに加える。
+void monitor_task(void*) {
+    platform::run_monitor(monitor_control, input_control, steering_control);
+}
+
+// 設定を読み、操舵のタスクへ渡す。読めなければ0で埋めた設定（未校正）を渡す。
+void load_settings() {
+    platform::SettingsNvs storage;
+    stored = settings::load<cockpit::Settings>(storage, owner);
+    active_settings.write(stored ? stored->value : cockpit::Settings{});
+}
 
 const char* settings_state() {
     if (!stored) return "none";
     return stored->only_copy ? "only_copy" : "ok";
 }
 
-// この軸の校正が使えるか
-bool calibrated(int axis) { return stored && is_valid(stored->value.axis[axis]); }
+// statusで返す名前。AxisPhaseとInputFaultの順に並べる。
+constexpr const char* kPhaseNames[] = {"uncalibrated", "waiting", "active", "holding", "fault"};
+constexpr const char* kFaultNames[] = {"none", "too_high", "too_low", "jump", "rtn", "adc"};
+
+void add_status(usb::Reply& reply) {
+    const auto [rudder, elevator] = latest_input.read().axis;
+    const SteeringStatus steering = latest_steering.read();
+    const auto phase = [&](int axis) {
+        return kPhaseNames[static_cast<int>(steering.phase[axis])];
+    };
+    reply.add("watchdog",
+              input_control.watched() && steering_control.watched() && monitor_control.watched());
+    reply.add("settings", settings_state());
+    reply.add("maintenance", in_maintenance);
+    reply.add("rudder_state", phase(core::kRudder));
+    reply.add("elevator_state", phase(core::kElevator));
+    reply.add("rudder_fault", kFaultNames[static_cast<int>(rudder.fault)]);
+    reply.add("elevator_fault", kFaultNames[static_cast<int>(elevator.fault)]);
+    reply.add("rudder_command", steering.stick[core::kRudder]);
+    reply.add("elevator_command", steering.stick[core::kElevator]);
+    reply.add("input_count", input_control.count());
+    reply.add("steering_count", steering_control.count());
+    reply.add("input_stack_free", input_control.stack_free());
+    reply.add("steering_stack_free", steering_control.stack_free());
+    reply.add("monitor_stack_free", monitor_control.stack_free());
+}
+
+// 操縦桿とADCの値を、0.1 sごとの平均で返す。
+void add_adc(usb::Reply& reply) {
+    const auto [mean, spread, ok] = latest_average.read();
+    reply.add("valid", ok);
+    reply.add("rudder", mean[cockpit::kRudderWiper]);
+    reply.add("rudder_rtn", mean[cockpit::kRudderRtn]);
+    reply.add("rudder_spread", spread[cockpit::kRudderWiper]);
+    reply.add("elevator", mean[cockpit::kElevatorWiper]);
+    reply.add("elevator_rtn", mean[cockpit::kElevatorRtn]);
+    reply.add("elevator_spread", spread[cockpit::kElevatorWiper]);
+    reply.add("self_test_a", mean[cockpit::kSelfTestA]);
+    reply.add("self_test_b", mean[cockpit::kSelfTestB]);
+    reply.add("ground_a", mean[cockpit::kGroundA]);
+    reply.add("ground_b", mean[cockpit::kGroundB]);
+    reply.add("bad_frames", adc_bad_frames);
+    reply.add("begin_count", adc_begin_count);
+}
+
+// 呼んだ後に測り始めた平均を待つ。届かなければ、異常があった印を付けて返す。
+cockpit::AdcAverage wait_for_average() {
+    const unsigned version = latest_average.version();
+    for (int i = 0; i < 40; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (latest_average.version() - version >= 2) return latest_average.read();
+    }
+    return {};
+}
+
+// helloとstatusのほかの要求に答える。
+void handle(const usb::Request& request, usb::Reply& reply) {
+    if (request.command == "adc") return add_adc(reply);
+    if (request.command == "get") return cockpit::list(reply, draft, request);
+    const std::optional<cockpit::MaintenanceRequest> wanted = cockpit::parse_maintenance(request);
+    reply.set_result(wanted ? maintenance_requests.ask(*wanted) : "err code=unknown_command");
+    if (!reply.ok()) return;
+    if (request.command == "set") reply.set_result(cockpit::edit(draft, request));
+    if (request.command == "cal_capture") {
+        // 校正は、実際に使う電池で行う。電池で動いていれば、STがHIGHになる。
+        const bool on_battery =
+            gpio_get_level(static_cast<gpio_num_t>(board::pin::kPowerMuxSt)) == 1;
+        reply.set_result(cockpit::capture(draft, request, wait_for_average(), on_battery));
+    }
+    if (request.command == "commit") {
+        reply.set_result(cockpit::check_draft(draft));
+        if (reply.ok()) platform::commit_settings(owner, draft, reply);
+    }
+}
+
+// 設定が無いか、使えない軸があれば点ける。
+bool error_led() {
+    const SteeringStatus steering = latest_steering.read();
+    bool error = !stored || stored->only_copy;
+    for (const cockpit::AxisPhase phase : steering.phase) {
+        error |= phase == cockpit::AxisPhase::kUncalibrated || phase == cockpit::AxisPhase::kFault;
+    }
+    return error;
+}
 
 }  // namespace
 
@@ -49,34 +215,31 @@ bool calibrated(int axis) { return stored && is_valid(stored->value.axis[axis]);
 extern "C" void app_main() {
     board::enter_safe_state();
 
-    const settings::Owner owner =
-        platform::this_board(settings::Board::kCockpit, cockpit::kSettingsVersion);
-    platform::SettingsNvs storage;
-    stored = settings::load<cockpit::Settings>(storage, owner);
+    owner = platform::this_board(settings::Board::kCockpit, cockpit::kSettingsVersion);
+    load_settings();
+    draft = stored ? stored->value : cockpit::kDefaultSettings;
 
     const bool watchdog_ok = platform::start_task_watchdog();
+    input_control.start("input", input_task, 22);
     steering_control.start("steering", steering_task, 20);
     monitor_control.start("monitor", monitor_task, platform::kMonitorPriority);
 
     // ここから先は、遅れても操舵を妨げない。
     ESP_LOGI(kTag, "version=%s reset_reason=%d watchdog=%s", esp_app_get_description()->version,
              static_cast<int>(esp_reset_reason()), watchdog_ok ? "ok" : "failed");
-    ESP_LOGI(kTag, "settings=%s rudder=%d elevator=%d", settings_state(), calibrated(core::kRudder),
-             calibrated(core::kElevator));
+    ESP_LOGI(kTag, "settings=%s", settings_state());
 
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
+    board::drive(board::pin::kLedError, false);
+    gpio_set_direction(static_cast<gpio_num_t>(board::pin::kPowerMuxSt), GPIO_MODE_INPUT);
     for (unsigned i = 0;; ++i) {
+        // RAM上の設定が壊れたら、保存したものを読み直す（2026-12-31決定）。
+        // 例外（R3）：NVSがメモリを確保する。この間、操舵は0のままにする。
+        if (settings_corrupted) load_settings();
         gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        usb_service.poll([&](usb::Reply& reply) {
-            reply.add("watchdog", steering_control.watched() && monitor_control.watched());
-            reply.add("settings", settings_state());
-            reply.add("rudder_calibrated", calibrated(core::kRudder));
-            reply.add("elevator_calibrated", calibrated(core::kElevator));
-            reply.add("steering_count", steering_control.count());
-            reply.add("steering_stack_free", steering_control.stack_free());
-            reply.add("monitor_stack_free", monitor_control.stack_free());
-        });
+        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), error_led());
+        usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

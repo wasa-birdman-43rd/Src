@@ -31,7 +31,8 @@ const char* Maintenance::handle(const MaintenanceRequest& request, TimeUs now) {
         return "err code=not_in_maintenance";
     }
 
-    deadline_ = now + (request.command == MaintenanceCommand::kExit ? kExitDelayUs : kKeepAliveUs);
+    const bool exiting = request.command == MaintenanceCommand::kExit;
+    deadline_ = now + (exiting ? core::kExitDelayUs : core::kKeepAliveUs);
     bool moved = true;
     switch (request.command) {
         case MaintenanceCommand::kKeep:

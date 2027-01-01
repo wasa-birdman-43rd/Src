@@ -48,13 +48,14 @@ void test_model() {
 void test_command_shape() {
     const Settings all = make_settings();
     AxisSettings s = all.axis[kRudder];
-    check(stick_deflection(s, s.low.wiper) == -1 && stick_deflection(s, s.center.wiper) == 0 &&
-              stick_deflection(s, s.high.wiper) == 1 && stick_deflection(s, 65535) == 1 &&
+    check(stick_deflection(s, s.minus) == -1 && stick_deflection(s, s.center) == 0 &&
+              stick_deflection(s, s.plus) == 1 && stick_deflection(s, 65535) == 1 &&
               stick_deflection(s, 0) == -1,
           "3点校正");
-    s.direction = -1;
-    check(stick_deflection(s, s.low.wiper) == 1 && stick_deflection(s, s.high.wiper) == -1,
-          "操縦桿の向き");
+    std::swap(s.minus, s.plus);
+    check(stick_deflection(s, s.minus) == -1 && stick_deflection(s, s.plus) == 1 &&
+              stick_deflection(s, 65535) == -1 && stick_deflection(s, 0) == 1,
+          "＋の端の値の方が小さければ、向きが逆になる");
 
     bool ok = true;
     for (int deadband : {0, 200, 1000}) {
@@ -79,13 +80,19 @@ void test_command_shape() {
     }
     check(ok, "操舵感：端の量、不感帯、左右対称、単調で跳ばない");
     AxisSettings bent = all.axis[kRudder];
-    bent.low = {5000, 6000};
-    bent.center = {27000, 5000};
-    bent.high = {50000, 4000};
-    check(expected_rtn(bent, 5000) == 6000 && expected_rtn(bent, 16000) == 5500 &&
-              expected_rtn(bent, 27000) == 5000 && expected_rtn(bent, 38500) == 4500 &&
-              expected_rtn(bent, 65535) == 4000,
-          "RTNの基準値を、校正の3点の間で補間する");
+    bent.minus = 5000, bent.minus_rtn = 6000;
+    bent.center = 27000, bent.center_rtn = 5000;
+    bent.plus = 50000, bent.plus_rtn = 4000;
+    AxisSettings reversed = bent;
+    std::swap(reversed.minus, reversed.plus);
+    std::swap(reversed.minus_rtn, reversed.plus_rtn);
+    bool interpolated = true;
+    for (const AxisSettings& axis : {bent, reversed}) {
+        interpolated &= expected_rtn(axis, 5000) == 6000 && expected_rtn(axis, 16000) == 5500 &&
+                        expected_rtn(axis, 27000) == 5000 && expected_rtn(axis, 38500) == 4500 &&
+                        expected_rtn(axis, 65535) == 4000;
+    }
+    check(interpolated, "RTNの基準値を、校正の3点の間で補間する");
     check(stick_deflection(bent, 16000) == -0.5f && stick_deflection(bent, 38500) == 0.5f,
           "中立が真ん中から外れていても、両側を別々の幅で割る");
     s.deadband = 0;
@@ -101,24 +108,23 @@ void test_settings() {
         return !is_valid(s);
     };
     check(is_valid(make_settings().axis[kRudder]) && is_valid(make_settings().axis[kElevator]),
-          "正しい校正を受け入れる");
+          "正しい校正を、どちらの向きでも受け入れる");
+    check(!is_valid(kDefaultAxis) && is_valid(kDefaultTrim), "始める値だけでは、未校正とする");
     check(rejects([](AxisSettings& s) { s = {}; }) &&
-              rejects([](AxisSettings& s) { std::swap(s.low, s.high); }) &&
-              rejects([](AxisSettings& s) { s.center = s.low; }) &&
-              rejects([](AxisSettings& s) { s.center.wiper = s.low.wiper + 14000; }) &&
-              rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper - 14000; }) &&
-              rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper; }) &&
-              rejects([](AxisSettings& s) { s.high.wiper = s.center.wiper + 13000; }) &&
-              rejects([](AxisSettings& s) { s.center.rtn = 1000; }) && rejects([](AxisSettings& s) {
-                  s.low.wiper = s.center.wiper - 13000;
-                  s.high.wiper = s.center.wiper + 14000;
-              }) &&
-              rejects([](AxisSettings& s) {
-                  s.low.wiper = s.center.wiper - 14000;
-                  s.high.wiper = s.center.wiper + 13000;
-              }) &&
-              rejects([](AxisSettings& s) { s.direction = 0; }) &&
-              rejects([](AxisSettings& s) { s.direction = 2; }) &&
+              rejects([](AxisSettings& s) { s.plus = s.minus; }) &&
+              rejects([](AxisSettings& s) { s.center = s.minus; }) &&
+              rejects([](AxisSettings& s) { s.center = s.plus; }) &&
+              rejects([](AxisSettings& s) { s.center = s.minus - 14000; }) &&
+              rejects([](AxisSettings& s) { s.center = s.plus + 14000; }) &&
+              rejects([](AxisSettings& s) { std::swap(s.center, s.plus); }) &&
+              rejects(
+                  [](AxisSettings& s) { s.minus = s.center + 13000, s.plus = s.center - 14000; }) &&
+              rejects(
+                  [](AxisSettings& s) { s.minus = s.center + 14000, s.plus = s.center - 13000; }) &&
+              rejects([](AxisSettings& s) { s.minus = 56000; }) &&
+              rejects([](AxisSettings& s) { s.minus_rtn = 1000; }) &&
+              rejects([](AxisSettings& s) { s.center_rtn = 1000; }) &&
+              rejects([](AxisSettings& s) { s.plus_rtn = 8000; }) &&
               rejects([](AxisSettings& s) { s.smoothing_ms = 501; }) &&
               rejects([](AxisSettings& s) { s.deadband = 1001; }) &&
               rejects([](AxisSettings& s) { s.gain = 2999; }) &&
@@ -137,8 +143,10 @@ void test_settings() {
                 const Ratios end = solve_joystick(upper ? 1 : 0, wiring);
                 Settings settings = make_settings();
                 AxisSettings& s = settings.axis[kRudder];
-                s.center = calibrate(center);
-                (upper ? s.high : s.low) = Point{to_code(end.wiper), to_code(end.rtn)};
+                s.center = calibrate(center).wiper;
+                s.center_rtn = calibrate(center).rtn;
+                (upper ? s.plus : s.minus) = to_code(end.wiper);
+                (upper ? s.plus_rtn : s.minus_rtn) = to_code(end.rtn);
                 if (!is_valid(s)) continue;
                 ++accepted;
                 Cockpit cockpit(settings);
@@ -164,7 +172,7 @@ void test_settings() {
               near(cockpit.command.stick[kElevator], settled(kElevator, 0.8)),
           "未校正の軸だけを0にし、もう片方は使う");
     half = make_settings();
-    half.axis[kRudder].direction = 0;
+    half.axis[kRudder].plus = half.axis[kRudder].minus;
     Cockpit bad(half);
     bad.run(1000);
     check(bad.input.axis[kRudder].candidate && !bad.input.axis[kElevator].candidate,
@@ -655,8 +663,7 @@ void test_adc_faults() {
           "すべて0のフレーム（CRCは正しい）を見つける");
 
     Settings recorded = make_settings();
-    recorded.self_test_a = static_cast<std::uint16_t>(a + 300);
-    recorded.self_test_b = static_cast<std::uint16_t>(b + 300);
+    recorded.self_test = {static_cast<std::uint16_t>(a + 300), static_cast<std::uint16_t>(b + 300)};
     const auto works_with = [&recorded](int shift_a, int shift_b) {
         Cockpit cockpit(recorded);
         cockpit.disturb = [=](AdcCycle& cycle) {
@@ -668,7 +675,7 @@ void test_adc_faults() {
     };
     check(works_with(300, 300) && !works_with(0, 300) && !works_with(300, 0),
           "自己診断を記録した後は、記録値と比べる");
-    recorded.self_test_a = recorded.self_test_b = 30000;
+    recorded.self_test = {30000, 30000};
     check(works_with(0, 0), "設計値から大きく外れた記録は使わない");
 }
 
@@ -729,6 +736,23 @@ void test_corrupted_settings() {
         cockpit.run(600);
         check(waiting && cockpit.is(AxisPhase::kActive), "読み直した後は、中立を待って戻る");
     }
+
+    // 入力の検査が終わってから操舵の周期が始まるまでの間に、読み直しが終わった場合。
+    Cockpit late;
+    late.run(1000);
+    const bool found = corrupt(late.steering, make_settings());
+    late.run(19);
+    late.now += 1000;
+    late.input = late.monitor.step(late.sample(), late.now);
+    late.steering.begin(make_settings(), false, late.now);
+    bool zero = true;
+    late.each_command = [&] { zero &= !late.command.valid[0] && !late.command.valid[1]; };
+    late.command = late.steering.step(late.input, late.now);
+    late.each_command();
+    late.monitor.begin(make_settings(), late.now);
+    late.run(400);
+    check(found && zero && late.is(AxisPhase::kWaiting),
+          "操舵が先に新しい設定へ替わっても、前の設定で検査した入力を使わない");
 }
 
 void test_sender() {
