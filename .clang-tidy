@@ -1,0 +1,25 @@
+# コーディング規則（AGENTS.md）のうち、静的解析で分かるもの。tests/check_rules.py から使う。
+# 増やすときは、規則のどれを調べるためかを決めてから足す。
+Checks: >
+  -*,
+  misc-no-recursion,
+  cppcoreguidelines-avoid-goto,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  readability-function-size,
+  readability-function-cognitive-complexity,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-macro-usage,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-suspicious-stringview-data-usage,
+  clang-analyzer-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '[/\\]firmware[/\\]'
+CheckOptions:
+  readability-function-size.LineThreshold: 60
+  readability-function-size.StatementThreshold: none
+  readability-function-size.ParameterThreshold: 6
+  readability-function-cognitive-complexity.Threshold: 25

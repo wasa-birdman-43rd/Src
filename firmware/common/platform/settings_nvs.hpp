@@ -39,8 +39,7 @@ class SettingsNvs {
             nvs_set_blob(handle, kName, data, size) == ESP_OK && nvs_commit(handle) == ESP_OK;
         nvs_close(handle);
         // 次の読み戻しを、起動時と同じくフラッシュから行わせる。
-        nvs_flash_deinit_partition(kPartition[slot]);
-        return ok;
+        return nvs_flash_deinit_partition(kPartition[slot]) == ESP_OK && ok;
     }
 
   private:

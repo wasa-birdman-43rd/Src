@@ -15,6 +15,7 @@ bool TrimButton::update(bool raw_pressed, TimeUs now) {
         different_samples_ = 0;
         pressed_ = raw_pressed;
         changed_at_ = now;
+        changed_ = 0;
         just_pressed = pressed_ && enabled_;
     }
     if (pressed_ && held_for(now) >= kStuckUs) {
@@ -26,6 +27,12 @@ bool TrimButton::update(bool raw_pressed, TimeUs now) {
         enabled_ = true;
     }
     return just_pressed;
+}
+
+float TrimButton::limit(float change) {
+    change = std::min(change, kMaxChangePerPress - changed_);
+    changed_ += change;
+    return change;
 }
 
 void Trim::begin(const TrimSettings& settings, TimeUs now) {
@@ -54,16 +61,18 @@ std::optional<std::int16_t> Trim::step(bool up_pressed, bool down_pressed, TimeU
     if (!adopted_) return std::nullopt;
 
     // 壊れていたら、初期値で続ける。トリムの量のためだけに、操舵を止めて読み直さない。
-    TrimSettings settings;
+    TrimSettings settings{};
     if (!settings_.open(settings)) settings = kDefaultTrim;
     if (up_.active() != down_.active()) {  // 同時に押されている間は変えない
         const bool up = up_.active();
+        TrimButton& button = up ? up_ : down_;
         float change = 0;
         if (up ? up_edge : down_edge) {
             change = settings.step;
-        } else if ((up ? up_ : down_).held_for(now) >= kLongPressUs) {
+        } else if (button.held_for(now) >= kLongPressUs) {
             change = static_cast<float>(settings.per_second) * elapsed / 1'000'000;
         }
+        change = button.limit(change);
         value_ =
             std::clamp(value_ + (up ? change : -change), static_cast<float>(protocol::kCommandMin),
                        static_cast<float>(protocol::kCommandMax));
