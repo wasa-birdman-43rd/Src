@@ -1,0 +1,85 @@
+# リリースの下書きを作る。公開は、人がReleasesのページで行う。
+# 使い方：Actionsの「Release」の「Run workflow」で main を選び、版を入れる。
+name: Release
+run-name: Release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "版（例: v0.1.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# 入力をコマンドに直接埋め込まず、環境変数で渡す。
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: ブランチと版を確認
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::main を選んで実行してください"; exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::版は v0.1.0 の形で入れてください"; exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "::error::$TAG は使用済みです"; exit 1
+          fi
+
+  check:
+    needs: guard
+    uses: ./.github/workflows/check.yml
+
+  build:
+    needs: guard
+    uses: ./.github/workflows/build.yml
+    with:
+      release: ${{ inputs.tag }}
+
+  draft:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # リリースの作成に必要。この仕事だけに与える
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: firmware-*
+          path: dist
+          merge-multiple: true
+      - name: 下書きを作る
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::$TAG の下書きかリリースが既にあります"; exit 1
+          fi
+          cat > notes.md <<NOTES
+          コミット：$GITHUB_SHA
+
+          ## 実機での確認
+
+          未確認（公開する前に、基板の版、試験条件、Docsの試験記録へのリンクを書く）
+
+          ## ファイル
+
+          - zip：書込みパッケージ。書込み先は、中の manifest.json にある
+          - elf：パニックの解析に使う
+          NOTES
+          gh release create "$TAG" dist/* --draft --prerelease --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md

@@ -1,6 +1,10 @@
 # PlatformIO
 .pio/
 
+# 書込みパッケージ
+dist/
+__pycache__/
+
 # sdkconfig.defaults から生成される
 sdkconfig
 sdkconfig.*

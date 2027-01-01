@@ -1,13 +1,22 @@
 # 短時間で終わる検査。すべての変更で実行する。
+# Docsだけが変わっても食い違いに気付けるように、毎日も実行する。
 name: Check
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 21 * * *" # 毎日 6:17（日本時間）
+  workflow_dispatch:
+  workflow_call: # release.yml から使う
 
 permissions:
   contents: read
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -24,6 +33,9 @@ jobs:
           python-version: "3.13"
       - name: 共通ヘッダのテスト
         run: python3 tests/host/run.py
+      - name: 書込みパッケージのテスト
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_package.py
       - name: GPIO割当をDocsと照合
         if: ${{ !cancelled() }}
         run: python3 tests/check_docs_pins.py .docs

@@ -16,6 +16,7 @@
 | `firmware/common/core/sealed.hpp` | CRC付きの値。RAM上の破損を見つける |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
 | `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、Tailの操舵の判断、Docsとの一致 |
+| `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 
 ## ビルドと書込み
 
@@ -51,16 +52,28 @@ pio device monitor -d firmware/tail       # ログを見る
 
 ## 自動検査
 
-Pull Requestと `main` への反映時に、GitHub Actionsが次を実行します。
+GitHub Actionsが次を実行します。
 
 | 名前 | 内容 | 実行する条件 |
 | --- | --- | --- |
-| Check | 共通ヘッダのテスト、GPIO割当とDocsの照合、書式 | すべての変更 |
-| Build | 両基板のビルド。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
+| Check | PC上のテスト、GPIO割当とDocsの照合、書式 | すべてのPull Request、`main` への反映、毎日6:17ごろ |
+| Build | 両基板のビルドと、書込みパッケージの作成。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
+| Release | CheckとBuildをやり直し、リリースの下書きを作る | 手動 |
 
-- `main` のビルド結果（書込み用のファイルとELF）は、GitHubのActionsの実行結果から90日間ダウンロードできます。
+- 毎日の実行は、Docsだけが変わって `pins.hpp` とずれたときに気付くためのものです。
+- このリポジトリでは、検査が失敗していてもマージできてしまいます（無料プランの非公開リポジトリでは、GitHubの設定で止められません）。緑になったことを確かめてからマージしてください。
 - 「書式」で失敗したら、VSCodeで該当ファイルを開き、右クリックの「ドキュメントのフォーマット」を実行してください。設定は `.clang-format` にあります。
 - 「GPIO割当をDocsと照合」で失敗したら、`pins.hpp` とDocsの仕様書のどちらが正しいかを確認し、ずれている方を直してください。Docsは `main` ブランチと比べます。
+
+### 書込み用ファイルの配布
+
+書込みパッケージは、`bootloader.bin`、`partitions.bin`、`firmware.bin` と、書込み先を書いた `manifest.json` をまとめたzipです。中身の仕様は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#81-書込みパッケージ) にあります。基板の取り違え、コミットとの不一致、設定の領域への上書きがあると、作成が失敗します。
+
+- **試すとき**：`main` のBuildの実行結果からダウンロードします。90日で消えます。
+- **残すとき**（飛行に使う版など）：次の手順でリリースを作ります。
+  1. Actionsの「Release」で「Run workflow」を押し、`main` を選んで版（例：`v0.1.0`）を入れる。
+  2. Releasesにできた下書きに、実機での確認の結果を書く。
+  3. 内容を確かめて公開する。公開するまで、タグは付きません。
 
 ## 決まっていないこと
 
