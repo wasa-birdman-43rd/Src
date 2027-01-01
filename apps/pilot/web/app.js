@@ -138,14 +138,11 @@
     const { v } = last;
     showNotice(last);
     showNumbers(last);
-    player.showState(v, neverWord(v));
+    player.showState(v);
     if (!holding) text($('mark'), v.marks ? `印 ${v.marks}` : '印');
     drawMap(last); // 知らせの帯の高さを測るので、帯の後に描く
     showLean(last.lean);
   }
-
-  // 一度も受けていないときの言葉
-  const neverWord = (v) => (v.unreadable ? '形式が違う' : '受信待ち');
 
   // 知らせの帯。「速度重視」には受信の欄が無いので、途切れたことも出す。位置だけが届いているときは「速度なし」とする
   function showNotice({ v, danger, ahead }) {
@@ -153,7 +150,7 @@
     const lost = big() && !v.link && (!say || say.word === '受信なし');
     $('stage').dataset.notice = lost ? 'none' : say ? say.tone : '';
     if (!lost) text($('notice'), say ? say.word : '');
-    else text($('notice'), v.silence === Infinity ? neverWord(v) : `${say ? '受信' : '速度'}なし ${Player.silence(v)}秒`);
+    else text($('notice'), v.silence === Infinity ? Player.neverWord(v) : `${say ? '受信' : '速度'}なし ${Player.silence(v)}秒`);
   }
 
   // 速度、高度、回転数

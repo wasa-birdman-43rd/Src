@@ -120,14 +120,19 @@
       this.onFollow?.();
     }
 
-    // 受信と記録の欄と、どこから来た値かの札。neverは、一度も受けていないときの言葉
-    showState(v, never = '受信待ち') {
+    // 受信と記録の欄と、どこから来た値かの札
+    showState(v) {
       const { trial } = this;
-      const silent = v.silence === Infinity ? never : `途切れ ${Player.silence(v)} s`;
+      const silent = v.silence === Infinity ? Player.neverWord(v) : `途切れ ${Player.silence(v)} s`;
       text($('rec'), !v.link ? silent : trial.on ? '試験中' : v.recording ? '記録中' : '記録なし');
       $('rec').classList.toggle('bad', !v.link || !(v.recording || trial.on));
       text($('source'), trial.source());
       text($('fake'), trial.fake());
+    }
+
+    // 一度も受けていないときの言葉
+    static neverWord(v) {
+      return v.unreadable ? '形式が違う' : '受信待ち';
     }
 
     // 途切れている時間 [s]。欄に収まるように、999で止める
