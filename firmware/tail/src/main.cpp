@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <optional>
+#include <string_view>
 
 #include "board/safe_state.hpp"
 #include "drivers/ics_uart.hpp"
@@ -13,6 +14,7 @@
 #include "logic/ics.hpp"
 #include "logic/maintenance.hpp"
 #include "logic/settings.hpp"
+#include "logic/settings_edit.hpp"
 #include "logic/steering.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
@@ -25,6 +27,8 @@ constexpr char kTag[] = "tail";
 platform::Task steering_control, monitor_control;
 
 std::optional<settings::Loaded<tail::Settings>> stored;  // 起動時に読み、タスクを始めた後は変えない
+settings::Owner owner;                                   // 起動時に読む
+tail::Settings draft{};  // USBで変える仮の設定。操舵には使わない。app_mainのタスクだけが触る
 RTC_NOINIT_ATTR core::Sealed<tail::RetainedState> retained;  // 再起動で消えないRAM
 
 // サーボの番号。仮。42代と同じ、ラダー0、エレベーター1にする。
@@ -85,6 +89,34 @@ const char* request_maintenance(const usb::Request& usb_request) {
     return "err code=no_answer";
 }
 
+// 仮の設定を保存する。使うのは、整備モードを抜けて再起動した後。
+const char* save_draft() {
+    const char* result = tail::check_draft(draft);
+    if (std::string_view(result) != "ok") return result;
+    platform::extend_task_watchdog();
+    platform::SettingsNvs storage;
+    // 例外（R3）：NVSがメモリを確保する。整備モードの中だけで、この後は必ず再起動する。
+    return settings::save(storage, owner, draft) ? "ok" : "err code=save_failed";
+}
+
+// helloとstatusのほかの要求に答える。
+void handle(const usb::Request& request, usb::Reply& reply) {
+    if (request.command == "get") {
+        const std::optional<int> axis = usb::axis_of(request);
+        if (!axis) return reply.set_result("err code=bad_argument");
+        return tail::add_items(reply, draft.axis[*axis]);
+    }
+    const char* result = request_maintenance(request);
+    if (std::string_view(result) != "ok") return reply.set_result(result);
+    if (request.command == "set") reply.set_result(tail::edit(draft, request));
+    if (request.command == "commit") {
+        const core::TimeUs started_at = esp_timer_get_time();
+        reply.set_result(save_draft());
+        // 操舵のタスクが止まる時間は、これより短い。実機で測るために返す。
+        reply.add("save_ms", (esp_timer_get_time() - started_at) / 1000);
+    }
+}
+
 void steering_task(void*) {
     static tail::IcsUart uart;
     uart.begin();
@@ -136,10 +168,10 @@ void add_status(usb::Reply& reply) {
 extern "C" void app_main() {
     board::enter_safe_state();
 
-    const settings::Owner owner =
-        platform::this_board(settings::Board::kTail, tail::kSettingsVersion);
+    owner = platform::this_board(settings::Board::kTail, tail::kSettingsVersion);
     platform::SettingsNvs storage;
     stored = settings::load<tail::Settings>(storage, owner);
+    if (stored) draft = stored->value;
 
     const bool watchdog_ok = platform::start_task_watchdog();
     steering_control.start("steering", steering_task, 20);
@@ -159,7 +191,7 @@ extern "C" void app_main() {
         gpio_set_level(
             static_cast<gpio_num_t>(board::pin::kLedError),
             !settings_ok || servo_state[core::kRudder].fault || servo_state[core::kElevator].fault);
-        usb_service.poll(add_status, request_maintenance);
+        usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

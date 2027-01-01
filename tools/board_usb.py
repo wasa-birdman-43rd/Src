@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""USBでつないだ基板の状態を読む。Tailでは、整備モードで舵を1台ずつ動かせる。
+"""USBでつないだ基板の状態を読む。Tailでは、舵を1台ずつ動かし、設定を読み書きできる。
 
-使い方: python tools/board_usb.py ポート名 hello
+使い方:
+        python tools/board_usb.py ポート名 hello
         python tools/board_usb.py ポート名 status
-        python tools/board_usb.py ポート名 maint     整備モード（Tailだけ）
+Tailだけ:
+        python tools/board_usb.py ポート名 maint           整備モードで舵を動かす
+        python tools/board_usb.py ポート名 get [ファイル]  設定を読む。ファイルに控えを残せる
+        python tools/board_usb.py ポート名 write ファイル  ファイルの設定を書き込む
 
 pyserialが必要（pip install pyserial）。形式の正本は、Docsの maintenance_tool.md §11。
 """
 
+import argparse
 import binascii
 import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 
 def make_line(body):
@@ -50,6 +56,75 @@ def ask(port, command, timeout=2.0):
         if reply:
             return reply
     raise TimeoutError("応答が無い")
+
+
+class Refused(Exception):
+    """基板が要求を断った。"""
+
+
+def request(port, command, timeout=2.0):
+    """要求を送り、応答の値を返す。断られたら、Refusedを出す。"""
+    ok, values = ask(port, command, timeout)
+    if not ok:
+        raise Refused(f"{command} を断られた: {values['code']}")
+    return values
+
+
+def read_settings(port):
+    """設定を {"rudder.center": "7500", ...} の形で読む。"""
+    return {
+        f"{axis}.{item}": value
+        for axis in ("rudder", "elevator")
+        for item, value in request(port, f"get axis={axis}").items()
+    }
+
+
+def write_settings(port, text, read=input, show=print):
+    """getで残した控えの形の設定を書き込み、再起動した後に読み直して照合する。"""
+    board, current = request(port, "hello"), read_settings(port)
+    given = dict(re.findall(r"^(\S+?)=(\S*)\s*$", text, re.MULTILINE))
+    for key in ("board", "mac", "settings_version"):
+        if given.get(key) != board[key]:
+            show(f"この基板の控えではない。{key} が {given.get(key)} で、基板は {board[key]}")
+            return 1
+    if missing := current.keys() - given.keys():
+        show(f"足りない項目がある: {' '.join(sorted(missing))}")
+        return 1
+    wanted = {}
+    for key in current:
+        if not re.fullmatch(r"[+-]?\d+", given[key]):
+            show(f"整数でない: {key}={given[key]}")
+            return 1
+        wanted[key] = str(int(given[key]))  # 基板が返す形（+や先頭の0が無い半角）にそろえる
+    for key, value in wanted.items():
+        if value != current[key]:
+            show(f"  {key}: {current[key]} → {value}")
+    if read("この設定を書き込むか (y/n) ").strip() != "y":
+        return 1
+
+    request(port, "maint_enter")
+    try:
+        for key, value in wanted.items():
+            axis, item = key.split(".")
+            request(port, f"set axis={axis} item={item} to={value}")
+        saved = request(port, "commit", 5.0)
+        show(f"保存した（{saved['save_ms']} ms）。再起動した後の値を確かめる")
+    finally:
+        ask(port, "maint_exit")
+
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            if request(port, "status", 0.5)["maintenance"] == "0":
+                break
+        except TimeoutError:
+            if time.monotonic() > deadline:
+                raise
+    if read_settings(port) != wanted or request(port, "status")["settings"] != "ok":
+        show("再起動した後の設定が、書いたものと違う。この基板を使わない")
+        return 1
+    show("書き込んだ設定と一致した")
+    return 0
 
 
 MAINTENANCE_HELP = """整備モードに入った。舵は今の位置で止まっている。位置の単位はICSの目盛り。
@@ -115,21 +190,35 @@ def maintain(port, read=input, show=print):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument("port")
+    parser.add_argument("command", choices=("hello", "status", "maint", "get", "write"))
+    parser.add_argument("file", nargs="?", type=Path)
+    args = parser.parse_args()
+    if args.command == "write" and not args.file:
+        parser.error("書き込むファイルを指定する")
     import serial
 
     # DTRとRTSは両方とも有効のまま開く。片方だけを切り替えると、基板が再起動することがある。
     try:
-        with serial.serial_for_url(sys.argv[1], baudrate=115200, write_timeout=2) as port:
-            if sys.argv[2] == "maint":
+        with serial.serial_for_url(args.port, baudrate=115200, write_timeout=2) as port:
+            if args.command == "maint":
                 return maintain(port)
-            ok, values = ask(port, sys.argv[2])
+            if args.command == "write":
+                return write_settings(port, args.file.read_text(encoding="utf-8-sig"))
+            values = request(port, "hello" if args.command == "get" else args.command)
+            if args.command == "get":
+                values |= read_settings(port)
     except (serial.SerialException, TimeoutError) as error:
-        sys.exit(f"{sys.argv[1]} と通信できない: {error}")
-    for key, value in values.items():
-        print(f"{key}={value}")
-    return 0 if ok else 1
+        sys.exit(f"{args.port} と通信できない: {error}")
+    except Refused as error:
+        sys.exit(str(error))
+    text = "".join(f"{key}={value}\n" for key, value in values.items())
+    print(text, end="")
+    if args.file:
+        with args.file.open("x", encoding="utf-8") as file:  # 前の控えを上書きしない
+            file.write(text)
+    return 0
 
 
 if __name__ == "__main__":

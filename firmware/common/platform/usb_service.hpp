@@ -22,8 +22,8 @@ class UsbService {
     explicit UsbService(const settings::Owner& owner) : owner_(owner) {}
 
     // 操舵より優先度の低いタスクから、短い間隔で呼ぶ。届いていなければすぐ戻る。
-    // add_statusは、statusの応答に基板ごとの値を足す。handleは、ほかのコマンドを行い、応答の
-    // 先頭の文（"ok" か "err code=種類"）を返す。
+    // add_statusは、statusの応答に基板ごとの値を足す。handleは、ほかのコマンドを行い、
+    // 応答に結果を書く。
     template <typename AddStatus, typename Handle>
     void poll(AddStatus add_status, Handle handle) {
         char c = 0;
@@ -38,22 +38,25 @@ class UsbService {
 
     template <typename AddStatus>
     void poll(AddStatus add_status) {
-        poll(add_status, [](const usb::Request&) { return "err code=unknown_command"; });
+        poll(add_status, [](const usb::Request&, usb::Reply& reply) {
+            reply.set_result("err code=unknown_command");
+        });
     }
 
   private:
     template <typename AddStatus, typename Handle>
     void answer(const usb::Request& request, AddStatus add_status, Handle handle) {
-        const bool hello = request.command == "hello";
-        const bool status = request.command == "status";
-        usb::Reply reply(request.number, hello || status ? "ok" : handle(request));
-        if (hello) add_hello(reply);
-        if (status) {
+        usb::Reply reply(request.number);
+        if (request.command == "hello") {
+            add_hello(reply);
+        } else if (request.command == "status") {
             reply.add("uptime_ms", esp_timer_get_time() / 1000);
             reply.add("reset_reason", esp_reset_reason());
             reply.add("main_stack_free", uxTaskGetStackHighWaterMark(nullptr));
             reply.add("usb_rejected", rejected_);
             add_status(reply);
+        } else {
+            handle(request, reply);
         }
         const std::string_view line = reply.finish();
         // 結果は見ない。届かなければ、PCが要求をやり直す。

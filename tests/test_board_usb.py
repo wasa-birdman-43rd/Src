@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """PC側のUSB通信を確かめる。行の文字列は、tests/host/test_usb_line.cpp と同じものを使う。"""
 
+import copy
 import re
 import sys
 import time
@@ -132,6 +133,9 @@ class FakeBoard:
     def write(self, data):
         number, command = data.decode().split("$")[1].split("*")[0].split(" ", 1)
         self.commands.append(command)
+        self.line = board_usb.make_line(f"{number} {self.answer(command)}")
+
+    def answer(self, command):
         result = "ok"
         if command == "maint_enter" and self.refuse:
             result = "err code=steering_active"
@@ -144,11 +148,107 @@ class FakeBoard:
         elif command.startswith("jog "):
             axis, target = re.findall(r"=(\w+)", command)
             self.target[axis] = target
-        self.line = board_usb.make_line(f"{number} {result}")
+        return result
 
     def readline(self):
         line, self.line = self.line, b""
         return line
+
+
+class FakeTail(FakeBoard):
+    """設定の読み書きに答えるTailの代わり。再起動で、保存した設定に戻る。"""
+
+    def __init__(self):
+        super().__init__()
+        items = {"center": "7500", "lower": "6300", "upper": "8700"}
+        self.saved = {"rudder": dict(items), "elevator": dict(items)}
+        self.draft = copy.deepcopy(self.saved)
+        self.maintenance = False
+        self.broken_flash = False
+        self.restart_after = 0  # 再起動するまでに、statusへ答える回数
+
+    def answer(self, command):
+        name, _, arguments = command.partition(" ")
+        given = dict(pair.split("=") for pair in arguments.split())
+        if name == "hello":
+            return "ok board=tail mac=f0f5bd000001 version=0123abc settings_version=1"
+        if name == "get":
+            return "ok " + " ".join(f"{k}={v}" for k, v in self.draft[given["axis"]].items())
+        if name == "status":
+            reply = f"ok maintenance={int(self.maintenance)} settings=ok"
+            self.restart_after -= 1
+            if self.restart_after == 0:
+                self.maintenance = False
+                self.draft = copy.deepcopy(self.saved)
+            return reply
+        if name == "maint_enter":
+            self.maintenance = True
+        elif name == "set":
+            self.draft[given["axis"]][given["item"]] = given["to"]
+        elif name == "commit":
+            if self.draft["rudder"]["center"] == "9999":
+                return "err code=invalid_rudder save_ms=0"
+            if not self.broken_flash:
+                self.saved = copy.deepcopy(self.draft)
+            return "ok save_ms=12"
+        elif name == "maint_exit":
+            self.restart_after = 2  # 実機と同じく、答えてから少し後に再起動する
+        return "ok"
+
+
+class WriteSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.board = FakeTail()
+        self.before = copy.deepcopy(self.board.saved)
+        values = board_usb.request(self.board, "hello") | board_usb.read_settings(self.board)
+        self.text = "# 控え\n" + "".join(f"{key}={value}\n" for key, value in values.items())
+        self.shown = []
+        self.board.commands.clear()
+
+    def write(self, text, answer="y"):
+        return board_usb.write_settings(self.board, text, lambda _: answer, self.shown.append)
+
+    def test_write(self):
+        self.assertEqual(self.write(self.text.replace("rudder.center=7500", "rudder.center=7550")), 0)
+        self.assertEqual(self.board.saved["rudder"]["center"], "7550")
+        self.assertEqual(self.board.saved["elevator"], self.before["elevator"])
+        self.assertIn("  rudder.center: 7500 → 7550", self.shown)
+        self.assertEqual(len([line for line in self.shown if line.startswith("  ")]), 1)
+
+    def test_not_written(self):
+        for text, answer in (
+            (self.text.replace("f0f5bd000001", "f0f5bd000002"), "y"),
+            (self.text.replace("settings_version=1", "settings_version=2"), "y"),
+            (self.text.replace("board=tail", "board=cockpit"), "y"),
+            (self.text.replace("elevator.upper=8700\n", ""), "y"),
+            ("", "y"),
+            (self.text, "n"),
+        ):
+            self.assertEqual(self.write(text, answer), 1)
+        self.assertNotIn("maint_enter", self.board.commands)
+
+    def test_number(self):
+        for written in ("07550", "+7550", "７５５０"):
+            self.assertEqual(self.write(self.text.replace("center=7500", f"center={written}")), 0)
+            self.assertEqual(self.board.saved["rudder"]["center"], "7550")
+        self.board.commands.clear()
+        for written in ("", "75.5", "−7550", "7550度"):
+            self.assertEqual(self.write(self.text.replace("center=7500", f"center={written}")), 1)
+            self.assertEqual(self.shown[-1], f"整数でない: rudder.center={written}")
+        self.assertNotIn("maint_enter", self.board.commands)
+
+    def test_refused(self):
+        with self.assertRaises(board_usb.Refused) as caught:
+            self.write(self.text.replace("rudder.center=7500", "rudder.center=9999"))
+        self.assertIn("invalid_rudder", str(caught.exception))
+        self.assertEqual(self.board.commands[-1], "maint_exit")
+        self.assertEqual(self.board.saved, self.before)
+
+    def test_different_after_restart(self):
+        self.board.broken_flash = True
+        text = self.text.replace("rudder.center=7500", "rudder.center=7550")
+        self.assertEqual(self.write(text), 1)
+        self.assertIn("違う", self.shown[-1])
 
 
 if __name__ == "__main__":

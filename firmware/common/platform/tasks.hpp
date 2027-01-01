@@ -22,7 +22,8 @@
 
 namespace platform {
 
-inline constexpr std::uint32_t kTaskWatchdogMs = 200;  // 仮
+inline constexpr std::uint32_t kTaskWatchdogMs = 200;         // 仮
+inline constexpr std::uint32_t kFlashWriteWatchdogMs = 3000;  // 仮
 inline constexpr int kSteeringCore = 1;
 inline constexpr int kMonitorPriority = 23;
 inline constexpr std::uint32_t kMonitorPeriodMs = 50;
@@ -87,6 +88,15 @@ template <typename... Tasks>
     const esp_task_wdt_config_t config = {
         .timeout_ms = kTaskWatchdogMs, .idle_core_mask = 0, .trigger_panic = true};
     return esp_task_wdt_init(&config) == ESP_OK;
+}
+
+// フラッシュへ書く前に呼び、内蔵のタスクWDTの時間を延ばす。消している間は、両方のコアのタスクが
+// 止まるため。元へは戻さないので、この後に必ず再起動する所でだけ使う。
+inline void extend_task_watchdog() {
+    const esp_task_wdt_config_t config = {
+        .timeout_ms = kFlashWriteWatchdogMs, .idle_core_mask = 0, .trigger_panic = true};
+    // 結果は見ない。見張りを始められていなければ、延ばす必要も無い。
+    (void)esp_task_wdt_reconfigure(&config);
 }
 
 }  // namespace platform
