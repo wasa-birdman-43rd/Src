@@ -133,10 +133,17 @@
         if (taken.some(([x0, y0, x1, y1]) => q[0] > x0 && q[0] < x1 && q[1] > y0 && q[1] < y1)) continue;
         if (q[0] > -u * 4 && q[0] < w + u * 4 && q[1] > -u * 4 && q[1] < h + u * 4) this.drawMesh(q[0], q[1], k, turn);
       }
+      // ここから先は、プラットホームの名前を置くときに避ける所。下の札と、ほかの名前
+      taken.push([0, h - u * 13, u * 78, h]);
+      const named = (x, y, name) => taken.push([x - name.length * u * 2.3, y - u * 2.3, x + name.length * u * 2.3, y + u * 2.3]);
       for (const k of this.marks) {
         const q = at(k.at);
         const drop = (k.size + (this.site.venue.zone?.shore || 0)) * s + u * 3.5; // 島と区域が隠れないように、名前を下へ離す
-        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1] + (drop < u * 16 ? drop : 0), u * 4.6, 'center', w);
+        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) {
+          const y = q[1] + (drop < u * 16 ? drop : 0);
+          this.label(k.name, q[0], y, u * 4.6, 'center', w);
+          named(q[0], y, k.name);
+        }
       }
 
       // 想定フライトの目印。ひし形で示す
@@ -150,34 +157,17 @@
         g.closePath();
         g.stroke();
         g.fill();
-        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1] - u * 6, u * 4.6, 'center', w);
+        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) {
+          this.label(k.name, q[0], q[1] - u * 6, u * 4.6, 'center', w);
+          named(q[0], q[1] - u * 6, k.name);
+        }
       }
 
       // 軌跡
       const own = pos && at(pos);
       this.drawTrail(parts, at, own, all ? -Infinity : now - 120, all ? 1.6 : 2.4); // 全体では、全部を同じ濃さで出す
 
-      if (this.base && this.site.shore) {
-        const q = at(this.base);
-        // 台を横から見た形を、白い札に入れる。自機の矢印やパイロンと見分けるため
-        const r = u * 4;
-        const deck = (x, y) => [q[0] + x * r, q[1] + y * r];
-        g.fillStyle = '#fff';
-        g.strokeStyle = '#0b0f14';
-        g.lineWidth = u * 0.9;
-        g.beginPath();
-        g.rect(...deck(-1, -1), r * 2, r * 2);
-        g.fill();
-        g.stroke();
-        g.lineWidth = u * 1.3;
-        g.beginPath();
-        for (const [a, b] of [[[-0.62, -0.38], [0.62, -0.38]], [[-0.36, -0.38], [-0.36, 0.58]], [[0.36, -0.38], [0.36, 0.58]]]) {
-          g.moveTo(...deck(...a));
-          g.lineTo(...deck(...b));
-        }
-        g.stroke();
-        if (q[0] > -r && q[0] < w + r && q[1] > -r && q[1] < h) this.label(this.site.venue.base.name, q[0], q[1] + u * 7.5, u * 4.8, 'center', w);
-      }
+      if (this.base && this.site.shore) this.drawBase(at(this.base), (this.site.venue.base.dir - turn) * RAD, all ? 0.6 : 0.9, w, h, taken);
 
       if (own && ahead && Core.dist(own, at(ahead.at)) > u * 9) this.drawAhead(own, at(ahead.at)); // 短いと、自機に隠れる
       if (own) this.me(own[0], own[1], ((dir ?? 0) - turn) * RAD, u * (all ? 4.4 : 5.5), dir !== null);
@@ -194,6 +184,97 @@
       this.drawNorth(w - u * 10, u * 10, -turn * RAD);
       this.drawScale(s, h);
       if (look.wind === '1') this.drawWind(w - u * 11, u * 31, wind, turn);
+    }
+
+    // プラットホーム。上から見た台と通路を、沖へ向けて描く。先端の中央が発進位置。
+    // 見分けられるように、実際より大きく描く。地図の縮尺に合わせて大きさは変えない。形は絵で、寸法ではない。
+    drawBase([x, y], a, k, w, h, taken) {
+      const g = this.g;
+      const u = this.u * k;
+      // 沖を上にした図。台は幅12、奥行き9、通路は幅4.4、長さ7
+      const shape = () => {
+        g.beginPath();
+        g.moveTo(-6, 0);
+        for (const [px, py] of [[6, 0], [6, 9], [2.2, 9], [2.2, 16], [-2.2, 16], [-2.2, 9], [-6, 9]]) g.lineTo(px, py);
+        g.closePath();
+      };
+      const place = (dx, dy) => {
+        g.translate(x + dx * u, y + dy * u);
+        g.rotate(a);
+        g.scale(u, u);
+      };
+      // 影。高い台だと分かるように、画面の右下へずらす
+      g.save();
+      place(1.5, 1.9);
+      shape();
+      g.fillStyle = '#0b0f1466';
+      g.fill();
+      g.restore();
+
+      g.save();
+      place(0, 0);
+      g.lineJoin = 'miter';
+      shape();
+      g.lineWidth = 2.6;
+      g.strokeStyle = this.c.halo;
+      g.stroke();
+      g.fillStyle = '#f3e3bd';
+      g.fill();
+      // 板の継ぎ目
+      g.beginPath();
+      for (const py of [3, 5, 7]) {
+        g.moveTo(-6, py);
+        g.lineTo(6, py);
+      }
+      for (const py of [11, 13, 15]) {
+        g.moveTo(-2.2, py);
+        g.lineTo(2.2, py);
+      }
+      g.lineWidth = 0.35;
+      g.strokeStyle = '#8a6d3a';
+      g.stroke();
+      shape();
+      g.lineWidth = 0.9;
+      g.strokeStyle = '#0b0f14';
+      g.stroke();
+      // 飛び出す先端
+      g.beginPath();
+      g.moveTo(-6, 0.5);
+      g.lineTo(6, 0.5);
+      g.lineWidth = 1.7;
+      g.strokeStyle = '#c40018';
+      g.stroke();
+      g.restore();
+
+      const r = u * 16;
+      if (x < -r || x > w + r || y < -r || y > h + r) return;
+      // 名前は、飛び出す側と軌跡を避けて、岸の側か、台の横に置く。画面の中へ寄せたうえで、
+      // 台、風、北の印、距離の目安、下の札、ほかの名前に重ならない所を選ぶ
+      const size = this.u * 4.8;
+      const half = [size * 1.8, size * 0.75];
+      const sin = Math.sin(a);
+      const cos = Math.cos(a);
+      const local = (px, py) => [(px * cos + py * sin) / u, (py * cos - px * sin) / u]; // 画面の向きから、台の図の向きへ
+      const onDeck = (px, py) => {
+        for (const fx of [-1, -0.5, 0, 0.5, 1]) for (const fy of [-1, 0, 1]) {
+          const [lx, ly] = local(px + fx * half[0] - x, py + fy * half[1] - y);
+          if (ly > -1 && ly < 17 && Math.abs(lx) < (ly < 10 ? 7 : 3)) return true;
+        }
+        return false;
+      };
+      let best = null;
+      // [沖へ向かう量, 右へ向かう量, 台の端までの長さ, 台の図での起点]
+      for (const [front, side, len, from] of [[-1, 0, 17, 0], [0, 1, 7.5, 4.5], [0, -1, 7.5, 4.5]]) {
+        const dx = front * sin + side * cos;
+        const dy = side * sin - front * cos;
+        const far = len * u + half[0] * Math.abs(dx) + half[1] * Math.abs(dy);
+        const px = Math.max(half[0], Math.min(w - half[0], x + dx * far - sin * from * u));
+        const py = Math.max(half[1] * 1.3, Math.min(h - half[1] * 1.3, y + dy * far + cos * from * u));
+        const hit = taken.some(([x0, y0, x1, y1]) => px + half[0] > x0 && px - half[0] < x1 && py + half[1] > y0 && py - half[1] < y1);
+        const bad = (onDeck(px, py) ? 2 : 0) + (hit ? 1 : 0);
+        if (!best || bad < best.bad) best = { bad, px, py };
+      }
+      this.label(this.site.venue.base.name, best.px, best.py, size);
     }
 
     // 軌跡。sinceより前に通った分は、細く薄い線にする。来た道を戻るときに、どちらが今の跡か分かるように。
