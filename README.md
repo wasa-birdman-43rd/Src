@@ -13,7 +13,9 @@
 | `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、Docsとの一致 |
+| `firmware/common/core/sealed.hpp` | CRC付きの値。RAM上の破損を見つける |
+| `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、Tailの操舵の判断、Docsとの一致 |
 
 ## ビルドと書込み
 

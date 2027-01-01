@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""共通ヘッダをPC上で検査する。C++20以降に対応したg++（またはCXXで指定したコンパイラ）が必要。
+"""共通ヘッダと、ハードウェアに依存しない処理をPC上で検査する。C++20以降に対応したg++（またはCXXで指定したコンパイラ）が必要。
 
 使い方: python3 tests/host/run.py
 """
@@ -15,6 +15,14 @@ HERE = Path(__file__).resolve().parent
 COMMON = HERE.parents[1] / "firmware" / "common"
 CXX = os.environ.get("CXX", "g++")
 FLAGS = ["-std=gnu++20", "-Wall", "-Wextra", "-Werror"]
+# 範囲外の読み書きと未定義動作を、試験の失敗にする。Windowsのg++には無い。
+SANITIZE = [] if os.name == "nt" else ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+
+# ハードウェアに依存しない処理の試験。(説明, 試験, 一緒にコンパイルするファイル, インクルードする場所)
+TAIL_SRC = COMMON.parent / "tail" / "src"
+LOGIC_TESTS = [
+    ("Tailの操舵の判断", "test_tail_steering.cpp", [TAIL_SRC / "logic" / "steering.cpp"], TAIL_SRC),
+]
 
 # (説明, 基板, 置換前, 置換後, 出るはずのエラー)
 BROKEN_PINS = [
@@ -49,6 +57,16 @@ def main():
             print(f"== {board}", flush=True)
             program = work / board.lower()
             result = compile_cpp(source, COMMON, [f"-DBOARD_{board}"], program)
+            report(result.returncode == 0, "コンパイル", result.stderr)
+            if result.returncode == 0:
+                failed |= subprocess.run([str(program)]).returncode != 0
+
+        for what, name, sources, include in LOGIC_TESTS:
+            print(f"== {what}", flush=True)
+            program = work / Path(name).stem
+            command = [CXX, *FLAGS, *SANITIZE, f"-I{COMMON}", f"-I{include}"]
+            command += [str(path) for path in (HERE / name, *sources)] + ["-o", str(program)]
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
             report(result.returncode == 0, "コンパイル", result.stderr)
             if result.returncode == 0:
                 failed |= subprocess.run([str(program)]).returncode != 0
