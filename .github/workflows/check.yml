@@ -42,6 +42,9 @@ jobs:
       - name: GPIO割当をDocsと照合
         if: ${{ !cancelled() }}
         run: python3 tests/check_docs_pins.py .docs
+      - name: スマホ表示の試験
+        if: ${{ !cancelled() }}
+        run: node --test apps/pilot/test/*.test.js
       - name: 書式
         if: ${{ !cancelled() }}
         run: |

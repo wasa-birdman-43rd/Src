@@ -1,0 +1,78 @@
+// 見せ方の案と設定、偽データの場面。
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Core = require('../web/core.js');
+const Venues = require('../web/venues.js');
+const Lake = require('../web/lake.js');
+const Frame = require('../web/frame.js');
+const Looks = require('../web/looks.js');
+const { Demo, scenesOf } = require('../web/demo.js');
+
+test('案：どれも使える値だけでできていて、互いに違う', () => {
+  for (const p of Looks.PLANS) {
+    const s = Looks.planOf(p.key);
+    assert.deepEqual(Looks.clean(s), s);
+    assert.equal(Looks.planFor(s), p.key);
+  }
+});
+
+test('設定：1つ変えると案から外れ、残した設定はそのまま読める', () => {
+  const s = { ...Looks.planOf('2'), color: 'dark' };
+  assert.equal(Looks.planFor(s), null);
+  assert.deepEqual(Looks.clean(JSON.parse(JSON.stringify(s))), s);
+  assert.equal(Looks.planFor({ ...Looks.planOf('2'), voice: '1', warn: 'inside' }), '2', '声と、知らせる範囲は、見た目の案に含めない');
+});
+
+test('設定：声の設定も残る。「全体」では北が上で、案4と同じ見え方になる', () => {
+  assert.equal(Looks.clean({ voice: '1' }).voice, '1');
+  const s = { ...Looks.planOf('1'), range: 'all' };
+  assert.equal(Looks.shown(s).up, 'north');
+  assert.equal(Looks.planFor(s), '4');
+  assert.equal(s.up, 'track', '範囲を戻したら、選んだ向きに戻る');
+});
+
+test('設定：壊れた設定や知らない値は使わない', () => {
+  for (const bad of [null, undefined, 5, 'x', [], { layout: 'zzz', more: 1 }]) assert.deepEqual(Looks.clean(bad), Looks.planOf('1'));
+});
+
+// 場面を、符号化から判定まで通す
+const play = (site, key, sec) => {
+  const d = new Demo(site, key);
+  const store = new Core.Store(site);
+  const zone = new Core.Zone(site);
+  const words = [];
+  for (let i = 1; i <= sec * 10; i++) {
+    d.step(0.1);
+    for (const f of d.frames()) store.push(Frame.decode(f), i / 10);
+    const v = store.read(i / 10);
+    const w = Core.notice(v, zone.update(v))?.word || '';
+    if (words.at(-1) !== w) words.push(w);
+  }
+  return { d, words };
+};
+
+for (const venue of Object.values(Venues)) {
+  const site = new Core.Site(venue, Lake);
+  test(`場面：${venue.name}の全部が動き、知らせは決まった場面だけで出る`, () => {
+    for (const { key } of scenesOf(venue.type)) {
+      const { words } = play(site, key, 180);
+      const want = { zone: ['', '禁止区域の中', ''], nopos: ['', '位置なし'], nolink: ['', '受信なし'] }[key] || [''];
+      assert.deepEqual(words, want, key);
+    }
+  });
+}
+
+test('通し：琵琶湖を最後まで飛んでも、禁止区域の知らせは出ない', () => {
+  const { d, words } = play(new Core.Site(Venues.biwa, Lake), 'launch', 6500);
+  assert.ok(d.done);
+  assert.deepEqual(words, ['']);
+});
+
+test('風：どの案でも初めから出し、予報はパイロットの設定に無い', () => {
+  for (const p of Looks.PLANS) assert.equal(Looks.planOf(p.key).wind, '1');
+  assert.ok(!Looks.SETTINGS.some((s) => s.key === 'mesh'));
+  // 風を初めは消していた版で残った設定
+  const old = Looks.clean({ ...Looks.planOf('4'), color: 'dark', wind: '0', mesh: '1' });
+  assert.deepEqual(old, { ...Looks.planOf('4'), color: 'dark' });
+  assert.equal(Looks.clean({ ...Looks.planOf('4'), wind: '0' }).wind, '0', '今の版で消した設定は残る');
+});
