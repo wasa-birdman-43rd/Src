@@ -64,7 +64,7 @@
     renderList(v, t);
     plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
-    text($('credit'), Lake.credit + (look.mesh === '1' && !session.demo.mesh ? Forecast.credit : ''));
+    text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit + (forecast.own ? 'を加工' : '') : ''));
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, pins: session.demo.pins, ahead, look, u });

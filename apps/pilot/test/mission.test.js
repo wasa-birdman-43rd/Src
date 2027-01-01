@@ -83,6 +83,12 @@ test('想定：予報は、端末に残した予報や見本より先に、想�
   const w = f.at(100, site.venue.base);
   assert.deepEqual([Math.round(w.speed * 10), Core.windFrom(w, 278).side], [13, '右前']);
   assert.ok(new Mesh(s.demo.mesh).grid(7.5 * 3600).length > 50);
+  // 場所によって、向きも強さも違う
+  const lake = new Mesh(s.demo.mesh).grid(7.8 * 3600).filter((k) => site.shore.signed(site.proj.toXY(k)) > 0);
+  const turn = lake.map((k) => Core.norm360(k.to - f.at(100, site.venue.base).to + 180) - 180);
+  const speed = lake.map((k) => k.speed);
+  assert.ok(Math.max(...turn) - Math.min(...turn) > 60, `${turn}`);
+  assert.ok(Math.max(...speed) > 2 * Math.min(...speed) && Math.max(...speed) < 5, `${speed}`);
   f.stage(undefined, 100);
   assert.equal(f.saved.mark, 1, '場面を替えても、取った予報を消さない');
   f.saved = null;

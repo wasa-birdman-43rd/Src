@@ -19,6 +19,7 @@
       const a = toXY(site.venue.all.sw);
       const b = toXY(site.venue.all.ne);
       this.all = { x0: a[0], y0: a[1], x1: b[0], y1: b[1] };
+      this.wet = new Map(); // 予報の格子の点が、湖の上か
       this.marks = site.venue.landmarks.map((m) => ({ name: m.name, size: m.size, at: toXY(m) }));
       if (!site.shore) return;
       this.lake = new Path2D();
@@ -129,9 +130,13 @@
       const skip = Math.max(1, Math.ceil((u * 6.5) / (s * 5560)));
       for (const k of mesh || []) {
         if (Math.round(k.lat / 0.05) % skip || Math.round(k.lon / 0.0625) % skip) continue;
+        if (all && !this.onLake(k)) continue; // 「全体」では、飛ばない陸の上の分は出さない
         const q = at(this.site.proj.toXY(k));
         if (taken.some(([x0, y0, x1, y1]) => q[0] > x0 && q[0] < x1 && q[1] > y0 && q[1] < y1)) continue;
-        if (q[0] > -u * 4 && q[0] < w + u * 4 && q[1] > -u * 4 && q[1] < h + u * 4) this.drawMesh(q[0], q[1], k, turn);
+        if (q[0] > -u * 4 && q[0] < w + u * 4 && q[1] > -u * 4 && q[1] < h + u * 4) {
+          if (all) this.drawBreeze(q[0], q[1], k, turn, Math.min(u * 9, s * 5560 * skip));
+          else this.drawMesh(q[0], q[1], k, turn);
+        }
       }
       // ここから先は、プラットホームの名前を置くときに避ける所。下の札と、ほかの名前
       taken.push([0, h - u * 13, u * 78, h]);
@@ -415,6 +420,38 @@
         g.restore();
       }
       this.label(`風 ${wind ? n : '—'}`, x, y + u * (clear ? 10.5 : 0), u * 7);
+    }
+
+    onLake(k) {
+      if (!this.site.shore) return true;
+      const key = `${k.lat} ${k.lon}`;
+      if (!this.wet.has(key)) this.wet.set(key, this.site.shore.signed(this.site.proj.toXY(k)) > 0);
+      return this.wet.get(key);
+    }
+
+    // 「全体」の予報。地図と軌跡の邪魔をしないように、薄く細い矢印だけにする。強いほど長く、濃くする。
+    // fullは、いちばん長い矢印の長さ。隣の点の矢印と重ならない長さにする
+    drawBreeze(x, y, { speed, to }, turn, full) {
+      const g = this.g;
+      const u = this.u;
+      const len = (full * Math.min(1, 0.15 + speed / 6)) / 2;
+      const head = Math.min(u * 1.3, len * 0.9);
+      g.save();
+      g.translate(x, y);
+      g.rotate((to - turn) * RAD);
+      g.globalAlpha = Math.min(0.9, 0.42 + speed * 0.09);
+      g.strokeStyle = this.c.mesh;
+      g.lineWidth = u * 0.7;
+      g.beginPath();
+      if (speed >= 0.5) {
+        g.moveTo(0, len);
+        g.lineTo(0, -len);
+        g.moveTo(-head, -len + head);
+        g.lineTo(0, -len);
+        g.lineTo(head, -len + head);
+      } else g.arc(0, 0, u * 0.3, 0, 7);
+      g.stroke();
+      g.restore();
     }
 
     // 予報の格子の1点。測った風と間違えないように、色を変えて細くする。矢印は強いほど長い。

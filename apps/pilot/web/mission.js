@@ -6,6 +6,8 @@
   const node = typeof module === 'object' && module.exports;
   const Core = node ? require('./core.js') : root.Core;
   const { Demo } = node ? require('./demo.js') : root;
+  const { Mesh } = node ? require('./mesh.js') : root; // 追走用だけにある
+  const Sample = node ? require('./mesh-sample.js') : root.MeshSample;
   const RAD = Math.PI / 180;
   const G = 9.8;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -30,7 +32,7 @@
 
   // 風。「から」の向き [度] と速さ [m/s]。朝の弱い北西の風が、途中から強くなる。
   const WIND = { from: [318, 306], speed: [1.3, 2.6], rise: [420, 1000] };
-  // 予報は1時間ごと。実際より弱めに出しておき、食い違いが見えるようにする。
+  // 予報の、発進位置での値。1時間ごと。実際より弱めに出しておき、食い違いが見えるようにする。
   const FORECAST = [[7, 325, 0.8], [8, 315, 1.8], [9, 310, 3.1], [10, 310, 3.8]];
 
   const NAMES = [
@@ -259,12 +261,19 @@
       };
     }
 
-    // 追走用の地図に重ねる、想定の予報。全部の格子に同じ風を置く
+    // 追走用の地図に重ねる、想定の予報。発進位置ではFORECASTの値にし、ほかの格子には、
+    // 予報の見本（2026-08-01）の同じ時刻の、発進位置との差を足す。場所ごとの違いを、実際の予報に似せるため。
     get mesh() {
-      const { mesh } = this.site.venue;
-      const n = Math.round((mesh.lat[1] - mesh.lat[0]) / 0.05 + 1) * Math.round((mesh.lon[1] - mesh.lon[0]) / 0.0625 + 1);
-      const rows = FORECAST.map(([, from, speed]) => Core.move([0, 0], from + 180, speed));
-      return { lat: mesh.lat, lon: mesh.lon, start: FORECAST[0][0] * 3600, at: PLAN.clock * 3600 + this.from, u: rows.map(([u]) => Array(n).fill(u)), v: rows.map(([, v]) => Array(n).fill(v)) };
+      const day = Sample?.[this.site.venue.key];
+      if (!day || !Mesh) return null;
+      const real = new Mesh(day);
+      const rows = FORECAST.map(([hour, from, speed]) => {
+        const here = real.at(day.start + hour * 3600, this.site.venue.base);
+        const [u0, v0] = Core.move([0, 0], here.to, here.speed);
+        const [u, v] = Core.move([0, 0], from + 180, speed);
+        return { u: day.u[hour].map((w) => w - u0 + u), v: day.v[hour].map((w) => w - v0 + v) };
+      });
+      return { lat: day.lat, lon: day.lon, start: FORECAST[0][0] * 3600, at: PLAN.clock * 3600 + this.from, u: rows.map((r) => r.u), v: rows.map((r) => r.v) };
     }
   }
 
