@@ -48,12 +48,17 @@ void Steering::load_retained(const Settings& settings) {
         }
         if (trim_ok) trim_[i] = state.trim[i];
     }
+    position_retained_ = position_ok;
     if (trim_ok) trim_source_ = TrimSource::kRetained;
 }
 
 void Steering::save_retained() {
     RetainedState state{};
-    state.position_valid = axes_[kRudder].position_known && axes_[kElevator].position_known;
+    // 読んだだけで、まだ送っていない位置は残さない。次の起動までに、手や風で動くことがある。
+    const auto sent = [this](const Axis& axis) {
+        return axis.position_known && (axis.phase != AxisPhase::kWaiting || position_retained_);
+    };
+    state.position_valid = sent(axes_[kRudder]) && sent(axes_[kElevator]);
     // 推定したトリムは残さない。もう一度再起動したら、推定し直す。
     state.trim_valid =
         trim_source_ == TrimSource::kReceived || trim_source_ == TrimSource::kRetained;
@@ -64,10 +69,22 @@ void Steering::save_retained() {
     retained_.seal(state);
 }
 
-void Steering::on_measured_position(int axis, int position) {
-    if (!needs_position(axis) || position < kIcsMin || position > kIcsMax) return;
-    axes_[axis].position = static_cast<float>(position);
-    axes_[axis].position_known = true;
+void Steering::on_servo_reply(int index, std::optional<int> position) {
+    Axis& axis = axes_[index];
+    if (!position) {
+        axis.missed = std::min(axis.missed + 1, kServoFaultCount);
+        return;
+    }
+    const bool recovered = axis.missed >= kServoFaultCount;
+    axis.missed = 0;
+    // 動かし始めるまでは、手や風で動いた分も追う。残したRAMの値があれば、そちらを使う。
+    const bool starting = axis.phase == AxisPhase::kWaiting && !position_retained_;
+    if (!starting && !recovered) return;
+    axis.position = static_cast<float>(*position);
+    axis.position_known = true;
+    // 速さを制限する段階へ移す。トリムへ戻す途中なら、戻す時間を数え直さない。
+    if (axis.phase == AxisPhase::kNormal) axis.phase = AxisPhase::kCatchUp;
+    if (axis.phase == AxisPhase::kReturning) axis.phase = AxisPhase::kAtTrim;
 }
 
 bool Steering::on_stick(const StickCommand& command, TimeUs received_at) {

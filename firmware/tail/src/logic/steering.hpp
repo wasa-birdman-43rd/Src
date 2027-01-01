@@ -17,7 +17,8 @@ inline constexpr TimeUs kCommandTimeoutUs = TimeUs{protocol::kTimeoutMs} * 1000;
 inline constexpr TimeUs kReturnUs = TimeUs{protocol::kReturnToTrimMs} * 1000;
 inline constexpr TimeUs kCatchUpFullTravelUs = 300'000;  // 仮。中立から遠い方の端まで動く時間
 inline constexpr TimeUs kTrimWaitUs = 300'000;           // 仮。トリムを待ってから推定するまで
-inline constexpr TimeUs kMaxStepUs = 20'000;    // 仮。周期が遅れても、1回に進める時間の上限
+inline constexpr TimeUs kMaxStepUs = 20'000;  // 仮。周期が遅れても、1回に進める時間の上限
+inline constexpr int kServoFaultCount = 5;    // 仮。続けて返信が無ければ、サーボの異常とみなす回数
 inline constexpr int kTrimEstimateLimit = 100;  // 推定を発進時のトリムから離してよい量 [目盛り]
 
 // CANから取り出した後の指令。ペイロードの形は未凍結なので、ここでは決めない。
@@ -44,13 +45,13 @@ enum class AxisPhase : std::uint8_t {
     kCatchUp,    // 変化率を制限しながら指令へ追いつく
     kNormal,     // 指令のとおりに動かす
     kReturning,  // トリムの位置へ戻している
-    kAtTrim,     // トリムの位置で待つ
+    kAtTrim,     // トリムの位置で待つ。離れていれば、追いつき中と同じ速さで動かす
 };
 
 enum class TrimSource : std::uint8_t { kUnknown, kEstimated, kRetained, kReceived };
 
 struct Output {
-    // 軸ごとの、サーボへ送る位置。値が無ければ何も送らない。
+    // 軸ごとの、サーボへ送る位置。値が無ければ送らない（呼び出し側は、位置を読むだけにする）。
     std::optional<std::int16_t> position[kAxisCount];
     // RAM上の設定が壊れている。呼び出し側は、サーボへ送らずに再起動する。
     bool restart_required = false;
@@ -65,8 +66,9 @@ class Steering {
     // use_retainedは、パニックか内蔵WDTによる再起動のときだけtrueにする。
     void begin(const std::optional<Settings>& settings, bool use_retained, TimeUs now);
 
-    // サーボから読んだ位置。残したRAMから位置が分からないときだけ使う。
-    void on_measured_position(int axis, int position);
+    // サーボと1回通信するたびに呼ぶ。positionは返信にあった位置で、返信が無ければnullopt。
+    // 位置は、舵を動かし始めるときと、返信が戻ったときの出発点にだけ使う。
+    void on_servo_reply(int axis, std::optional<int> position);
 
     // 受けた指令。使わずに捨てたらfalseを返す。
     bool on_stick(const StickCommand& command, TimeUs received_at);
@@ -77,6 +79,8 @@ class Steering {
 
     bool inhibited() const { return inhibited_; }
     bool needs_position(int axis) const { return !inhibited_ && !axes_[axis].position_known; }
+    // 続けて返信が無い。指令は送り続ける（返信の線だけが切れて、届いていることがあるため）。
+    bool servo_fault(int axis) const { return axes_[axis].missed >= kServoFaultCount; }
     AxisPhase phase(int axis) const { return axes_[axis].phase; }
     TrimSource trim_source() const { return trim_source_; }
     std::int16_t trim(int axis) const { return trim_[axis]; }
@@ -86,6 +90,7 @@ class Steering {
         AxisPhase phase = AxisPhase::kWaiting;
         float position = 0;  // 最後に送った位置。丸める前の値
         bool position_known = false;
+        int missed = 0;  // 続けて返信が無かった回数。kServoFaultCountで止める
         TimeUs return_remaining = 0;
     };
 
@@ -97,6 +102,7 @@ class Steering {
     core::Sealed<RetainedState>& retained_;
     core::Sealed<Settings> settings_{};
     bool inhibited_ = true;
+    bool position_retained_ = false;
 
     Axis axes_[kAxisCount];
     std::int16_t trim_[kAxisCount] = {};

@@ -1,8 +1,8 @@
 # WASA 43代 鳥人間電装 ファームウェア
 
-操舵基板（Cockpit・Tail）のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
+操舵基板（Cockpit・Tail）と計測基板のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。PCからUSBで、基板の種類、版、状態を読めます。ADC、CAN、サーボの通信は未実装です。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。
+> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。Tailはサーボと通信し、舵の位置を読みます。PCからUSBで、基板の種類、版、状態を読めます。ADCとCANは未実装なので、舵を動かす指令はまだ出ません。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -12,7 +12,8 @@
 | --- | --- |
 | `firmware/cockpit/` | Cockpit操舵基板のPlatformIOプロジェクト |
 | `firmware/tail/` | Tail操舵基板のPlatformIOプロジェクト |
-| `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
+| `firmware/measurement/` | 計測基板のPlatformIOプロジェクト |
+| `firmware/common/board/pins.hpp` | 全基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
 | `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（破損を見つける） |
@@ -20,12 +21,15 @@
 | `firmware/common/platform/tasks.hpp` | 操舵に必要なタスクを一定の周期で動かし、内蔵ウォッチドッグで見張る |
 | `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
 | `firmware/common/protocol/usb_line.hpp`、`firmware/common/platform/usb_service.hpp` | PCからUSBで届いた要求に答える |
-| `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
+| `firmware/common/partitions.csv` | フラッシュの区画。全基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
+| `firmware/tail/src/drivers/ics_uart.hpp` | サーボとの1本線の通信（ICS）。送受信の切替えを含む |
+| `firmware/measurement/src/logic/` | 計測基板のセンサーの手順と、記録の形式。ハードウェアに依存せず、PC上で試験する |
 | `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、設定の保存、USBの要求と応答、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、サーボとの通信の中身、設定の保存、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
 | `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む |
+| `tools/measurement_log.py` | 計測基板のmicroSDの記録をCSVに変換する |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 | `tests/check_rules.py`、`.clang-tidy` | [コーディング規則](AGENTS.md#コーディング規則) のうち、機械で分かるものの検査 |
 
@@ -39,7 +43,7 @@
 
 1. 拡張機能「PlatformIO IDE」を入れる。
 2. このリポジトリをクローンする。
-3. 「フォルダーを開く」で `firmware/cockpit` か `firmware/tail` を開く。
+3. 「フォルダーを開く」で `firmware/cockpit`、`firmware/tail`、`firmware/measurement` のどれかを開く。
 4. 画面下のバーのボタンを使う。✓がビルド、→が書込み、コンセントのアイコンがログ表示。
 
 うまくいかないときは、次を確認してください。
@@ -66,12 +70,21 @@ python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に�
 python tools/board_usb.py COM5 status
 ```
 
-`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。舵の状態、電圧、電流は未実装なので、まだ出ません。
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。電圧と電流は未実装なので、まだ出ません。
 
 ### 版の記録と設定の変更
 
 - 起動ログの `version` はコミットを表します（ハッシュ。リリースの後は `v0.1.0` や `v0.1.0-2-gハッシュ` の形にもなります）。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
-- `sdkconfig.defaults` が変わったら（pullで変わったときも）、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
+- `sdkconfig.defaults` が変わったら（pullで変わったときも）、生成済みの `sdkconfig.基板名`（`sdkconfig.cockpit` など）を消してからビルドしてください。残っていると古い値が優先されます。
+
+## 計測基板
+
+センサー（BMI323、SDP810、BMP580、MB1360、回転数2回路、INA226）を読み、換算前の値をmicroSDに記録します。GNSS、CANの受信、スマホへの送信、LoRaは未実装です。PC上の試験とエミュレーターだけで確かめ、**実機では何も確認していません。**
+
+- **カード**：FAT32のものを使います。ファームウェアからはフォーマットしません。記録は `WASA` フォルダに入り、空きが足りなくなると、その中の番号の小さいファイルから消します。
+- **読み出し**：カードをPCに挿し、`python3 tools/measurement_log.py <WASAフォルダ> <出力フォルダ>` でCSVに変換します。記録の形式は提案で、変わることがあります。
+- **その場の確認**：`tools/board_usb.py` の `status` で、値、読めた回数、抜けた数、カードの状態を見られます。読めていないセンサーの値は出ません。
+- **LED**：緑の点滅は記録中、赤の点灯は、高度計を含むセンサーのどれかが読めていないか、5秒以上記録できていないことを示します。
 
 ## 自動検査
 
@@ -80,7 +93,7 @@ GitHub Actionsが次を実行します。
 | 名前 | 内容 | 実行する条件 |
 | --- | --- | --- |
 | Check | PC上のテスト、コーディング規則、スマホ表示の試験、GPIO割当とDocsの照合、書式 | すべてのPull Request、`main` への反映、毎日6:17ごろ |
-| Build | 両基板のビルドと、書込みパッケージの作成。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
+| Build | 全基板のビルドと、書込みパッケージの作成。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
 | Release | CheckとBuildをやり直し、リリースの下書きを作る | 手動 |
 
 - 毎日の実行は、Docsだけが変わって `pins.hpp` とずれたときに気付くためのものです。60日間リポジトリに動きが無いと自動で止まるので、Actionsの画面で有効に戻してください。

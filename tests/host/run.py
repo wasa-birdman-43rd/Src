@@ -22,18 +22,21 @@ SANITIZE = [] if os.name == "nt" else ["-fsanitize=address,undefined", "-fno-san
 # ハードウェアに依存しない処理の試験。(説明, 試験, 使う基板の処理)
 LOGIC_TESTS = [
     ("Tailの操舵の判断", "test_tail_steering.cpp", ["tail"]),
+    ("サーボとの通信", "test_ics.cpp", ["tail"]),
     ("Cockpitの操舵の判断", "test_cockpit_steering.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
     ("設定の保存", "test_settings_store.cpp", ["cockpit"]),
     ("USBの要求と応答", "test_usb_line.cpp", ["cockpit"]),
+    ("計測基板のセンサーと記録", "test_measurement.cpp", ["measurement"]),
 ]
 
 # (説明, 基板, 置換前, 置換後, 出るはずのエラー)
 BROKEN_PINS = [
-    ("CAN_STBとSD_CLKの重複", "COCKPIT", "X(kSdClk, 9)", "X(kSdClk, 7)", "同じGPIO"),
+    ("CAN_STBとSD_D3の重複", "COCKPIT", "X(kSdD3, 8)", "X(kSdD3, 7)", "同じGPIO"),
     ("WDIとICS_TXの重複", "TAIL", "X(kIcsTx, 9)", "X(kIcsTx, 15)", "同じGPIO"),
     ("PSRAMのGPIO36", "COCKPIT", "X(kTrimUp, 11)", "X(kTrimUp, 36)", "フラッシュ・PSRAM・ストラップ"),
+    ("高度計とLoRaの重複", "MEASUREMENT", "X(kLoraRx, 6)", "X(kLoraRx, 44)", "同じGPIO"),
     ("ストラップのGPIO45", "TAIL", "X(kIcsRx, 38)", "X(kIcsRx, 45)", "フラッシュ・PSRAM・ストラップ"),
 ]
 
@@ -73,7 +76,7 @@ def main():
         work = Path(directory)
         source = HERE / "test_safe_state.cpp"
 
-        for board in ("COCKPIT", "TAIL"):
+        for board in ("COCKPIT", "TAIL", "MEASUREMENT"):
             print(f"== {board}", flush=True)
             program = work / board.lower()
             result = compile_cpp(source, COMMON, [f"-DBOARD_{board}"], program)
@@ -106,7 +109,7 @@ def main():
             ("両基板を同時に指定", ["-DBOARD_COCKPIT", "-DBOARD_TAIL"]),
         ):
             result = compile_cpp(source, COMMON, defines)
-            report(result.returncode != 0 and "どちらか1つ" in result.stderr, what, result.stderr)
+            report(result.returncode != 0 and "どれか1つ" in result.stderr, what, result.stderr)
 
     return 1 if failed else 0
 

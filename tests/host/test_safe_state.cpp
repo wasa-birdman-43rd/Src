@@ -30,7 +30,7 @@ bool hi_z(int gpio) {
     return pin.configured && pin.mode == GPIO_MODE_DISABLE && !pin.pulled;
 }
 
-#if defined(BOARD_COCKPIT)
+#if defined(BOARD_COCKPIT) || defined(BOARD_MEASUREMENT)
 // 指定したGPIOを最初に操作した順番。操作していなければ -1。
 int first_event(int gpio) {
     for (int i = 0; i < static_cast<int>(fake::events.size()); ++i) {
@@ -95,13 +95,16 @@ int main() {
     check(driven_only(board::pin::kCanStb, true), "CANトランシーバがスタンバイ");
     check(hi_z(board::pin::kWdi), "WDIがHi-Z");
 
-#if defined(BOARD_COCKPIT)
+#if defined(BOARD_COCKPIT) || defined(BOARD_MEASUREMENT)
     check(driven_only(board::pin::kSdPowerEn, false), "SD電源がOFF");
     const int power_off = first_event(board::pin::kSdPowerEn);
-    for (int gpio :
-         {board::pin::kSdClk, board::pin::kSdCmd, board::pin::kSdD0, board::pin::kSdD3}) {
+    for (int gpio : {board::pin::kSdClk, board::pin::kSdCmd, board::pin::kSdD0}) {
         check(hi_z(gpio) && first_event(gpio) < power_off, "SD電源を切る前に信号線を離す");
     }
+#if defined(BOARD_COCKPIT)
+    check(hi_z(board::pin::kSdD3) && first_event(board::pin::kSdD3) < power_off,
+          "SD電源を切る前にDAT3を離す");
+#endif
 #elif defined(BOARD_TAIL)
     check(driven_only(board::pin::kIcsEn, false), "ICSの送信が無効");
 #endif

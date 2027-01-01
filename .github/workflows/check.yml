@@ -44,6 +44,9 @@ jobs:
       - name: PC側のUSB通信のテスト
         if: ${{ !cancelled() }}
         run: python3 tests/test_board_usb.py
+      - name: 計測基板の記録の変換のテスト
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_measurement_log.py
       - name: GPIO割当をDocsと照合
         if: ${{ !cancelled() }}
         run: python3 tests/check_docs_pins.py .docs
