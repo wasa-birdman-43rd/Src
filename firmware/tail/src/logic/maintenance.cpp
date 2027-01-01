@@ -7,18 +7,20 @@ namespace tail {
 std::optional<MaintenanceRequest> parse_maintenance(const usb::Request& request) {
     if (request.command == "maint_enter")
         return MaintenanceRequest{MaintenanceCommand::kEnter, 0, 0};
-    if (request.command == "maint_keep") return MaintenanceRequest{MaintenanceCommand::kKeep, 0, 0};
+    // 設定は整備モードの中だけで変える。届いたことは、生存通知としても扱う。
+    if (request.command == "maint_keep" || request.command == "set" || request.command == "commit")
+        return MaintenanceRequest{MaintenanceCommand::kKeep, 0, 0};
     if (request.command == "maint_exit") return MaintenanceRequest{MaintenanceCommand::kExit, 0, 0};
     if (request.command == "jog_stop")
         return MaintenanceRequest{MaintenanceCommand::kJogStop, 0, 0};
     if (request.command != "jog") return std::nullopt;
 
-    const std::string_view axis = request.text("axis");
-    if (axis != "rudder" && axis != "elevator") return std::nullopt;
+    const std::optional<int> axis = usb::axis_of(request);
+    if (!axis) return std::nullopt;
     // 数が無いか大きすぎるときは、動かす側が範囲外として断る値にする。
     const int target = std::clamp(request.number_of("to").value_or(0), 0, INT16_MAX);
     return MaintenanceRequest{
-        axis == "rudder" ? MaintenanceCommand::kJogRudder : MaintenanceCommand::kJogElevator, 0,
+        *axis == kRudder ? MaintenanceCommand::kJogRudder : MaintenanceCommand::kJogElevator, 0,
         static_cast<std::int16_t>(target)};
 }
 

@@ -77,6 +77,8 @@ void test_parse() {
 void test_enter() {
     Bench bench;
     check(bench.ask("maint_keep") == "err code=not_in_maintenance" &&
+              bench.ask("set") == "err code=not_in_maintenance" &&
+              bench.ask("commit") == "err code=not_in_maintenance" &&
               bench.ask("jog", "axis=rudder to=7600") == "err code=not_in_maintenance" &&
               !bench.maintenance.restart_required(bench.now),
           "整備モードに入る前は、ほかの要求を断る");
@@ -166,10 +168,10 @@ void test_servo_power() {
 void test_leave() {
     Bench bench;
     check(bench.ask("maint_enter") == "ok", "入る");
-    for (int i = 0; i < 5; ++i) {
+    for (const char* command : {"maint_keep", "set", "maint_keep", "commit", "maint_keep"}) {
         bench.run(2'900'000);
-        check(!bench.maintenance.restart_required(bench.now) && bench.ask("maint_keep") == "ok",
-              "生存通知が届く間は続ける");
+        check(!bench.maintenance.restart_required(bench.now) && bench.ask(command) == "ok",
+              "生存通知か、設定の要求が届く間は続ける");
     }
     bench.run(2'990'000);
     const bool kept = !bench.maintenance.restart_required(bench.now);

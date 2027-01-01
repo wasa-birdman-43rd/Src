@@ -13,6 +13,8 @@
 #include <optional>
 #include <string_view>
 
+#include "core/types.hpp"
+
 namespace usb {
 
 inline constexpr int kVersion = 1;            // 形式かコマンドの意味を変えたら増やす
@@ -77,6 +79,14 @@ struct Request {
     }
 };
 
+// 引数の axis=rudder か axis=elevator を、軸の番号にする。ほかなら、nulloptを返す。
+[[nodiscard]] inline std::optional<int> axis_of(const Request& request) {
+    const std::string_view axis = request.text("axis");
+    if (axis == "rudder") return core::kRudder;
+    if (axis == "elevator") return core::kElevator;
+    return std::nullopt;
+}
+
 // 要求でない行（ログなど）と、CRCが合わない行には、nulloptを返す。
 [[nodiscard]] inline std::optional<Request> parse_request(std::string_view line) {
     if (line.size() < 6 || line.front() != '$' || line[line.size() - 5] != '*') return std::nullopt;
@@ -102,8 +112,14 @@ struct Request {
 // 応答の1行を組み立てる。
 class Reply {
   public:
-    // resultは "ok" か "err code=種類"。
-    Reply(std::uint32_t number, const char* result) : number_(number) { start(result); }
+    explicit Reply(std::uint32_t number) : number_(number) { set_result("ok"); }
+
+    // 先頭の文を "ok" か "err code=種類" にする。それまでに足した値は消える。
+    void set_result(const char* result) {
+        size_ = 0;
+        too_long_ = false;
+        append("$%lu %s", static_cast<unsigned long>(number_), result);
+    }
 
     void add(const char* key, long long value) { append(" %s=%lld", key, value); }
     // 値に、空白と $ と * を含めない。
@@ -113,7 +129,7 @@ class Reply {
 
     // CRCと改行を付ける。1行に入り切らなかったときは、途中までを送らず、失敗の応答にする。
     std::string_view finish() {
-        if (too_long_) start("err code=too_long");
+        if (too_long_) set_result("err code=too_long");
         const unsigned crc = crc16({line_ + 1, size_ - 1});
         size_ += static_cast<std::size_t>(std::snprintf(line_ + size_, 7, "*%04X\n", crc));
         return {line_, size_};
@@ -121,12 +137,6 @@ class Reply {
 
   private:
     static constexpr std::size_t kMaxBody = kMaxLine - 5;  // CRCの分を残す
-
-    void start(const char* result) {
-        size_ = 0;
-        too_long_ = false;
-        append("$%lu %s", static_cast<unsigned long>(number_), result);
-    }
 
     template <typename... Args>
     void append(const char* format, Args... args) {

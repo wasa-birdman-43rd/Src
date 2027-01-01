@@ -51,6 +51,11 @@ void test_arguments() {
     check(absent, "無い引数と、整数でない引数を見分ける");
     check(usb::Request{1, "hello", ""}.text("axis").empty(), "引数が無くてもよい");
 
+    check(usb::axis_of({1, "jog", "axis=rudder"}) == core::kRudder &&
+              usb::axis_of({1, "jog", "axis=elevator"}) == core::kElevator &&
+              !usb::axis_of({1, "jog", "axis=yaw"}) && !usb::axis_of({1, "jog", ""}),
+          "軸の名前を番号にする");
+
     usb::LineReader reader;
     std::string body;
     for (const char c : with_crc("7 jog axis=rudder  to=5 ")) {
@@ -98,20 +103,22 @@ void test_length() {
 }
 
 void test_reply() {
-    usb::Reply reply(1, "ok");
+    usb::Reply reply(1);
     reply.add("board", "tail");
     reply.add("uptime_ms", 1234);
     reply.add("trim", -5);
     check(reply.finish() == "$1 ok board=tail uptime_ms=1234 trim=-5*FC7E\n", "応答を組み立てる");
 
-    usb::Reply failed(36, "err code=unknown_command");
+    usb::Reply failed(36);
+    failed.add("value", 1);
+    failed.set_result("err code=unknown_command");
     check(failed.finish() == "$36 err code=unknown_command*00EE\n", "失敗の応答を組み立てる");
 
     const std::string value(usb::kMaxLine - 13, 'a');  // "$1 ok"、" k="、CRCの13文字を引く
-    usb::Reply longest(1, "ok");
+    usb::Reply longest(1);
     longest.add("k", value);
     check(longest.finish().size() == usb::kMaxLine + 1, "上限の長さの応答を送れる");
-    usb::Reply too_long(1, "ok");
+    usb::Reply too_long(1);
     too_long.add("k", value + "a");
     check(usb::Reply(too_long).finish() == "$1 err code=too_long*22C8\n",
           "上限を1文字でも超えた応答は、失敗にする");
