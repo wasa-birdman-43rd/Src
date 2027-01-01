@@ -186,6 +186,95 @@
     }
   }
 
+  // ---- 風 ----
+
+  // 風 ＝ 地面に対する動き − 空気に対する動き。横滑りは測っていないので、0とみなす。
+  // 一瞬の値は誤差が大きいので、約15 sの平均にする。旋回中は横滑りが増えるので、平均に入れない。
+  class Wind {
+    constructor() {
+      this.clear();
+    }
+
+    clear() {
+      Object.assign(this, { x: 0, y: 0, w: 0, time: 0, at: null, last: null, from: null, heads: [] });
+    }
+
+    push(v) {
+      const { now } = v;
+      const dt = this.last === null ? 0 : Math.min(0.5, Math.max(0, now - this.last));
+      this.last = now;
+      if (v.speedFrom && this.from && v.speedFrom !== this.from) this.clear(); // ピトー管と風車の値を混ぜない
+      if (v.speedFrom) this.from = v.speedFrom;
+      if (!num(v.heading)) this.heads = [];
+      else this.heads.push([now, v.heading]);
+      while (this.heads.length && now - this.heads[0][0] > 2) this.heads.shift();
+      // 4 m/s未満は、走り始めや止まる前とみなす【仮】
+      if (!dt || !num(v.speed) || v.speed < 4 || v.speedDiffers || !num(v.heading) || !num(v.gs) || !num(v.track)) return;
+      const [t0, h0] = this.heads[0];
+      const turned = Math.abs(norm360(v.heading - h0 + 180) - 180);
+      if (now - t0 < 1 || turned / (now - t0) > 3) return; // 毎秒3度を超えたら旋回中【仮】
+      const g = move([0, 0], v.track, v.gs);
+      const a = move([0, 0], v.heading, v.speed);
+      // 長く途切れたら、前の風を捨てて、たまるまで待つ。短い途切れでも、その間の分だけ前の風を薄める。
+      if (this.at !== null && now - this.at > 30) Object.assign(this, { x: 0, y: 0, w: 0, time: 0 });
+      const k = Math.exp(-(this.at === null ? dt : now - this.at) / 15);
+      this.x = this.x * k + (g[0] - a[0]) * dt;
+      this.y = this.y * k + (g[1] - a[1]) * dt;
+      this.w = this.w * k + dt;
+      this.time += dt;
+      this.at = now;
+    }
+
+    // { speed, to }。toは吹いていく向き。10 s分たまるまでと、30 s更新できないときはnull【仮】
+    read(now) {
+      if (this.time < 10 || now - this.at > 30) return null;
+      const p = [this.x / this.w, this.y / this.w];
+      return { speed: Math.hypot(...p), to: bearing([0, 0], p) };
+    }
+  }
+
+  const POINTS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+  const SIDES = ['正面', '右前', '右', '右後ろ', '後ろ', '左後ろ', '左', '左前'];
+  const eighth = (a) => Math.round(norm360(a) / 45) % 8;
+  // 風が来る方角と、機体から見てどちらから来るか。風は「来る側」で呼ぶ。
+  const windFrom = (w, heading) => ({ point: POINTS[eighth(w.to + 180)], side: num(heading) ? SIDES[eighth(w.to + 180 - heading)] : null });
+
+  // 矢印や方向を出してよい強さか。1 m/s以下では、横滑りなどの誤差で向きが逆にもなる【仮】
+  const windClear = (w) => !!w && Math.round(w.speed) >= 2;
+
+  // ---- 追走する人との距離 ----
+
+  // 機体と追走する人の水平距離 [m]。どちらかの位置が無い、自分の位置が2 sより古い、誤差が10 mより大きいときはnull【仮】
+  // スマホの誤差は数mあるので、100 mまでは5 m、それより先は10 mに丸める。
+  const gap = (pos, me, now) => {
+    if (!pos || !me || !me.pos || !num(me.acc) || me.acc > 10 || now - me.at > 2) return null;
+    const d = dist(pos, me.pos);
+    const step = d < 100 ? 5 : 10;
+    return Math.round(d / step) * step;
+  };
+
+  // ---- 受信の割合 ----
+
+  // 直近10 sに、飛行のデータが予定の何%届いたか。距離を変えて電波を試すときに使う。
+  class Reception {
+    constructor(hz = 10) {
+      this.hz = hz;
+      this.list = [];
+      this.from = null;
+    }
+
+    push(now) {
+      this.from ??= now;
+      this.list.push(now);
+    }
+
+    read(now) {
+      while (this.list.length && now - this.list[0] >= 10) this.list.shift();
+      if (this.from === null || now - this.from < 1) return null;
+      return Math.min(100, Math.round((100 * this.list.length) / (Math.min(10, now - this.from) * this.hz)));
+    }
+  }
+
   // ---- 軌跡 ----
 
   // 通った所を、途切れごとに分けて持つ。途切れた間を線でつなぐと、通っていない所を通ったように見えるため。
@@ -343,7 +432,7 @@
   // 3文字までに収める。10以上は小数を出さない。
   const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
 
-  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Trail, cover, Zone, notice, Steady, fmtShort };
+  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, Reception, Trail, cover, Zone, notice, Steady, fmtShort };
   if (typeof module === 'object' && module.exports) module.exports = Core;
   else root.Core = Core;
 })(typeof self === 'object' ? self : this);

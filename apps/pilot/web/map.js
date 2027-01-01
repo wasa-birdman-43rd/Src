@@ -2,8 +2,8 @@
 (function (root) {
   const RAD = Math.PI / 180;
   const COLORS = {
-    light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
-    dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
+    light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', mesh: '#7a1f8a', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
+    dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', mesh: '#e3a6f0', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
   };
 
   class MapView {
@@ -60,7 +60,7 @@
     }
 
     // wを渡すと、画面の端で切れないように内側へ寄せる
-    label(text, x, y, size, align = 'center', w = 0) {
+    label(text, x, y, size, align = 'center', w = 0, color = this.c.ink) {
       const g = this.g;
       g.font = `700 ${size}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
       const half = g.measureText(text).width / 2 + size * 0.8;
@@ -71,13 +71,13 @@
       g.lineWidth = size * 0.3;
       g.strokeStyle = this.c.halo;
       g.strokeText(text, x, y);
-      g.fillStyle = this.c.ink;
+      g.fillStyle = color;
       g.fillText(text, x, y);
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、insideは禁止区域の中か、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、insideは禁止区域の中か、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -99,9 +99,13 @@
       const room = all ? h - top - u * 10 : h;
       const box = Core.cover(this.all, last && last.pos, (u * 7 * (this.all.y1 - this.all.y0)) / room);
       const center = all ? [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2] : last.pos; // 途切れている間は、最後の位置のまま動かさない
-      const s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / this.site.venue.range[look.range];
+      // 「そば」では、追走する人が離れても入るように、範囲を広げる
+      const close = look.range === 'close';
+      const apart = close && chaser && last ? Core.dist(last.pos, chaser) : 0;
+      const tall = Math.max(this.site.venue.range[look.range], Math.min(1000, apart * 2.6));
+      const s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / tall;
       const ox = w / 2;
-      const oy = north ? top + room / 2 : h * 0.68; // 進む向きが上のときは、前を広く取る
+      const oy = north ? top + room / 2 : h * (close ? 0.42 : 0.68); // 進む向きが上のときは、前を広く取る
       const cos = Math.cos(-turn * RAD);
       const sin = Math.sin(-turn * RAD);
       const at = ([x, y]) => {
@@ -118,6 +122,14 @@
       if (this.site.shore) this.drawLake(world, screen, inside, s, w, h);
       else this.drawField(world, screen, s, w, h);
 
+      // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
+      const taken = [[w - u * 18, 0, w, u * 16], [0, 0, u * 38, u * 12]];
+      if (look.wind === '1') taken.push([w - u * 25, u * 14, w, u * 50]);
+      for (const k of mesh || []) {
+        const q = at(this.site.proj.toXY(k));
+        if (taken.some(([x0, y0, x1, y1]) => q[0] > x0 && q[0] < x1 && q[1] > y0 && q[1] < y1)) continue;
+        if (q[0] > -u * 4 && q[0] < w + u * 4 && q[1] > -u * 4 && q[1] < h + u * 4) this.drawMesh(q[0], q[1], k, turn);
+      }
       for (const k of this.marks) {
         const q = at(k.at);
         const drop = (k.size + (this.site.venue.zone?.shore || 0)) * s + u * 3.5; // 島と区域が隠れないように、名前を下へ離す
@@ -145,8 +157,14 @@
         g.fillStyle = look.color === 'dark' ? '#06090cb0' : '#c9ced4c0';
         g.fillRect(0, 0, w, h);
       }
+      if (chaser) {
+        const q = at(chaser);
+        // 機体と重なるほど引いた地図では出さない
+        if (!own || Math.hypot(q[0] - own[0], q[1] - own[1]) > u * 7) this.drawChaser(...q);
+      }
       this.drawNorth(w - u * 10, u * 10, -turn * RAD);
       this.drawScale(s, h);
+      if (look.wind === '1') this.drawWind(w - u * 11, u * 31, wind, turn);
     }
 
     // 軌跡。sinceより前に通った分は、細く薄い線にする。来た道を戻るときに、どちらが今の跡か分かるように。
@@ -182,6 +200,20 @@
       };
       line(old, this.c.old, wide * 0.6);
       line(fresh, this.c.trail, wide);
+    }
+
+    drawChaser(x, y) {
+      const g = this.g;
+      const u = this.u;
+      g.beginPath();
+      g.arc(x, y, u * 2.2, 0, 7);
+      g.lineWidth = u * 2.6;
+      g.strokeStyle = this.c.halo;
+      g.stroke();
+      g.lineWidth = u * 1.2;
+      g.strokeStyle = this.c.ink;
+      g.stroke();
+      this.label('自分', x, y + u * 6, u * 4.6);
     }
 
     // 自機。向きが分からないときは丸にする。
@@ -224,6 +256,61 @@
       g.fill();
       g.restore();
       this.label('北', x, y, u * 4.6);
+    }
+
+    // 風。矢印は、吹いていく向きを地図の向きに合わせて指す。弱いときと、まだ分からないときは矢印を出さない。
+    drawWind(x, y, wind, turn) {
+      const g = this.g;
+      const u = this.u;
+      const n = wind && Math.round(wind.speed);
+      const clear = Core.windClear(wind);
+      if (clear) {
+        g.save();
+        g.translate(x, y);
+        g.rotate((wind.to - turn) * RAD);
+        g.beginPath();
+        g.moveTo(0, u * 6);
+        g.lineTo(0, -u * 3);
+        g.moveTo(-u * 3.4, -u * 1.6);
+        g.lineTo(0, -u * 6);
+        g.lineTo(u * 3.4, -u * 1.6);
+        for (const [color, size] of [[this.c.halo, 3.8], [this.c.ink, 1.8]]) {
+          g.strokeStyle = color;
+          g.lineWidth = u * size;
+          g.stroke();
+        }
+        g.restore();
+      }
+      this.label(`風 ${wind ? n : '—'}`, x, y + u * (clear ? 10.5 : 0), u * 7);
+    }
+
+    // 予報の格子の1点。測った風と間違えないように、色を変えて細くする。矢印は強いほど長い。
+    drawMesh(x, y, { speed, to }, turn) {
+      const g = this.g;
+      const u = this.u;
+      const n = Math.round(speed);
+      const len = u * Math.min(6, 2.2 + speed * 0.7);
+      g.save();
+      g.translate(x, y);
+      g.rotate((to - turn) * RAD);
+      g.beginPath();
+      if (n) {
+        g.moveTo(0, len);
+        g.lineTo(0, -len);
+        g.moveTo(-u * 1.8, -len + u * 2);
+        g.lineTo(0, -len);
+        g.lineTo(u * 1.8, -len + u * 2);
+      } else g.arc(0, 0, u * 0.4, 0, 7);
+      for (const [color, size] of [[this.c.halo, 2.2], [this.c.mesh, 0.9]]) {
+        g.strokeStyle = color;
+        g.lineWidth = u * size;
+        g.stroke();
+      }
+      g.restore();
+      // 数字は、矢印と重ならない横に置く
+      const a = (to - turn) * RAD;
+      const k = Math.cos(a) >= 0 ? 1 : -1;
+      this.label(String(n), x + Math.cos(a) * k * u * 3.6, y + Math.sin(a) * k * u * 3.6, u * 4.2, 'center', 0, this.c.mesh);
     }
 
     // 距離の目安。画面の高さの3割に収まる、切りのよい長さにする。

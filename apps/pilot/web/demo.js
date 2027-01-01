@@ -31,6 +31,7 @@
     fault: [
       { key: 'nopos', name: '位置が取れない', at: 'cruise' },
       { key: 'nolink', name: '受信が途切れた', at: 'cruise' },
+      { key: 'weak', name: '受信が悪い', at: 'cruise' },
       { key: 'pitot', name: 'ピトー管の故障', at: 'cruise' },
       { key: 'clog', name: 'ピトー管の詰まり', at: 'cruise' },
       { key: 'altout', name: '高度計の途切れ', at: 'cruise' },
@@ -51,12 +52,12 @@
       const toXY = this.site.proj.toXY;
       Object.assign(this, { t: 0, seq: 0, turn: 0, marks: 0, leg: 0, done: false, before: [], aim: null, enter: null, from: 0 });
       if (this.lake) {
-        Object.assign(this, { route: ROUTE.map(toXY), p: toXY(this.site.venue.base), speed: 4, alt: 9, wind: [0.9, -0.6] });
+        Object.assign(this, { route: ROUTE.map(toXY), p: toXY(this.site.venue.base), speed: 4, alt: 9, wind: [1.6, -1.1] });
         this.psi = Core.bearing(this.p, this.route[0]);
       } else {
         const { north, south } = this.site.venue.runway;
         const dir = Core.bearing(toXY(south), toXY(north));
-        Object.assign(this, { route: [Core.move(toXY(north), dir, -130)], p: Core.move(toXY(south), dir, 30), psi: dir, speed: 0, alt: 0, wind: [0.3, 0] });
+        Object.assign(this, { route: [Core.move(toXY(north), dir, -130)], p: Core.move(toXY(south), dir, 30), psi: dir, speed: 0, alt: 0, wind: [1.1, 0.3] });
       }
       this.gs = this.speed;
       this.track = this.psi;
@@ -128,6 +129,15 @@
       this.marks++;
     }
 
+    // 追走する人のスマホの位置。機体の右後ろについて行く。受信が悪い場面では離れる。
+    chaser() {
+      const late = Math.max(0, this.t - this.from);
+      const far = ['weak', 'nolink'].includes(this.scene.key) ? Math.min(60, late * 3) : 0;
+      const back = 22 + far + 3 * this.wave(13, 7);
+      const p = Core.move(Core.move(this.p, this.track + 180, back), this.track + 90, 10);
+      return { ...this.site.proj.toLL(p), acc: 4 };
+    }
+
     // いま届くデータ。届かない場面では空になる。
     frames() {
       const k = this.scene.key;
@@ -137,6 +147,7 @@
       const v = this.speed + (moving ? 0.12 * this.wave(1.7, 0.6) : 0);
       const ll = this.site.proj.toLL(this.p);
       const seq = this.seq++;
+      if (k === 'weak' && broken && seq % 11 < 5) return [];
       return [
         Frame.encodeFlight({
           seq,

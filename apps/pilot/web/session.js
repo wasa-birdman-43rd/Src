@@ -1,0 +1,66 @@
+// 受けたデータから、画面に出す値を作る。パイロット用と追走用で共通。画面には触らない。
+// 今は偽データだけで動く。計測基板につなぐときは、次の4つを替える。
+// - step()の中身をBLEの通知に替える。読めないデータも、Store.push(null)で知らせる。
+// - 受けた時刻と今の時刻を、スリープ中も進む時計で比べる。performance.now()は、Androidではスリープ中に止まる。
+//   画面側のloop()にある0.5 sの上限は偽データを進めるためのもので、残すと、止まっていた間の古い値を新しいとみなす。
+// - 追走する人の位置を、スマホの位置情報に替える。受けた時刻も、同じ時計で比べる。
+// - 軌跡を端末に残し、アプリが再起動しても続きから描く。
+(function (root) {
+  const node = typeof module === 'object' && module.exports;
+  const Core = node ? require('./core.js') : root.Core;
+  const Frame = node ? require('./frame.js') : root.Frame;
+  const Demo = node ? require('./demo.js').Demo : root.Demo;
+
+  class Session {
+    constructor(site, scene) {
+      this.site = site;
+      this.demo = new Demo(site, scene);
+      this.now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
+      this.restart(scene);
+    }
+
+    restart(scene) {
+      const { demo, site } = this;
+      demo.set(scene);
+      this.store = new Core.Store(site);
+      this.trail = new Core.Trail(site.venue.trail);
+      this.zone = new Core.Zone(site);
+      this.facing = new Core.Facing();
+      this.wind = new Core.Wind();
+      this.reception = new Core.Reception();
+      this.seen = null; // 最後に取れた位置と向き
+      // 場面が始まる前に飛んだ分の軌跡
+      this.now += 10;
+      this.rest = 0; // まだ進めていない時間 [s]
+      for (const b of demo.before) this.trail.push(b.p, this.now - demo.t + b.t);
+      this.step(0.1);
+    }
+
+    step(dt) {
+      // データは0.1 sごとに1回だけ届く。端数は次へ回す。端数でも作ると、受信の割合が高く出る。
+      const d = 0.1;
+      for (this.rest += dt; this.rest > d - 1e-6; this.rest -= d) {
+        this.demo.step(d);
+        this.now += d;
+        const { now } = this;
+        for (const f of this.demo.frames()) {
+          const m = Frame.decode(f);
+          this.store.push(m, now);
+          if (m?.type === 'flight') this.reception.push(now);
+        }
+        const v = this.store.read(now);
+        this.trail.push(v.pos, v.posAt);
+        this.chaser = { ...this.demo.chaser(), at: now };
+        this.chaser.pos = this.site.proj.toXY(this.chaser);
+        const dir = this.facing.read(v) ?? null;
+        if (v.pos) this.seen = { pos: v.pos, dir: dir ?? this.seen?.dir ?? 0 };
+        this.wind.push(v);
+        this.last = { v, at: this.zone.update(v), dir, wind: this.wind.read(now), reception: this.reception.read(now) };
+      }
+      return this.last;
+    }
+  }
+
+  if (node) module.exports = { Session };
+  else root.Session = Session;
+})(typeof self === 'object' ? self : this);

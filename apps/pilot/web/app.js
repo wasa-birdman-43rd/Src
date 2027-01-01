@@ -1,17 +1,12 @@
-// 画面を組み立てる。判断はcore.jsに任せ、ここでは出すだけにする。
-// 今は偽データだけで動く。計測基板につなぐときは、次の3つを替える。
-// - source()の中身をBLEの通知に替える。読めないデータも、Store.push(null)で知らせる。
-// - 受けた時刻と今の時刻を、スリープ中も進む時計で比べる。performance.now()は、Androidではスリープ中に止まる。
-//   loop()の0.5 sの上限は偽データを進めるためのもので、残すと、止まっていた間の古い値を新しいとみなす。
-// - 軌跡を端末に残し、アプリが再起動しても続きから描く。
+// パイロットの画面を組み立てる。値はsession.js、判断はcore.jsに任せ、ここでは出すだけにする。
 (() => {
   const $ = (id) => document.getElementById(id);
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
-  let site, demo, store, trail, zone, facing, seen; // seenは最後に取れた位置と向き
+  let session;
+  const forecast = new Forecast();
   let from = null; // 速度をどちらで測ったか
-  let now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
 
   // ---- 設定 ----
   const KEY = 'pilot-look';
@@ -42,7 +37,7 @@
         i.checked = i.value === Looks.shown(look)[key];
       }
     }
-    if (last) render();
+    if (session) render();
   }
 
   function buildSettings() {
@@ -102,11 +97,10 @@
     if (el.textContent !== s) el.textContent = s;
   };
 
-  let last = null;
   function render() {
-    const { v, at, dir } = last;
+    const { v, at, dir, wind } = session.last;
     const t = v.now;
-    const say = (last.say = Core.notice(v, at, look.warn === 'near'));
+    const say = (session.last.say = Core.notice(v, at, look.warn === 'near'));
     const stage = $('stage');
     stage.dataset.notice = say ? say.tone : '';
     text($('notice'), say ? say.word : '');
@@ -127,48 +121,26 @@
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    map.draw({ now: t, pos: v.pos, dir, last: seen, parts: trail.recent(t, span), inside: at === 'inside', look, u });
-  }
-
-  // ---- データの受け取り ----
-  function source(dt) {
-    for (let left = dt; left > 1e-6; left -= 0.1) {
-      const step = Math.min(0.1, left);
-      demo.step(step);
-      now += step;
-      for (const f of demo.frames()) store.push(Frame.decode(f), now);
-      const v = store.read(now);
-      trail.push(v.pos, v.posAt);
-      const dir = facing.read(v) ?? null;
-      if (v.pos) seen = { pos: v.pos, dir: dir ?? seen?.dir ?? 0 };
-      last = { v, at: zone.update(v), dir };
-    }
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, look, u });
+    text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
+    text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit : ''));
   }
 
   function restart() {
-    demo.set($('scene').value);
-    store = new Core.Store(site);
-    trail = new Core.Trail(site.venue.trail);
-    zone = new Core.Zone(site);
-    facing = new Core.Facing();
-    for (const s of Object.values(steady)) s.push(null, now);
-    // 場面が始まる前に飛んだ分の軌跡
-    now += 10;
-    for (const b of demo.before) trail.push(b.p, now - demo.t + b.t);
-    seen = null;
-    source(0.1);
+    for (const k of Object.values(steady)) k.push(null, session.now);
+    session.restart($('scene').value);
   }
 
   const fillSelect = (el, list) => el.replaceChildren(...list.map((x) => new Option(x.name, x.key)));
 
   function setVenue() {
-    site = sites[$('venue').value];
+    const site = sites[$('venue').value];
     fillSelect($('scene'), scenesOf(site.venue.type));
-    demo = new Demo(site);
+    session = new Session(site, $('scene').value);
     map.setSite(site, Field);
     text($('provisional'), site.venue.provisional);
-    text($('credit'), Lake.credit);
-    restart();
+    for (const k of Object.values(steady)) k.push(null, session.now); // 前の会場の値と混ぜない
+    forecast.open(site.venue, session.now);
   }
 
   // ---- 操作 ----
@@ -179,7 +151,13 @@
   $('settings').onclick = (e) => {
     if (e.target === $('settings')) $('settings').close();
   };
-  $('wipe').onclick = () => trail.clear();
+  $('fetch').onclick = async () => {
+    text($('fetch'), '取得中');
+    const done = await forecast.load();
+    text($('fetch'), done || '予報を取る');
+    setLook(done ? look : { ...look, mesh: '1' });
+  };
+  $('wipe').onclick = () => session.trail.clear();
   $('only').onclick = () => {
     document.body.classList.add('only');
     document.documentElement.requestFullscreen?.().catch(() => {});
@@ -201,7 +179,7 @@
     release();
     $('mark').classList.add('hold');
     holding = setTimeout(() => {
-      demo.mark();
+      session.demo.mark();
       release();
     }, 600);
   };
@@ -217,14 +195,14 @@
     prev = ms;
     acc += dt;
     if (acc < 0.1) return; // 描くのは1秒に10回まで。スマホを熱くしないため。
-    source(Math.min(acc, 0.5) * Number($('rate').value));
+    session.step(Math.min(acc, 0.5) * Number($('rate').value));
     acc = 0;
     render();
-    speak(last.say, ms / 1000);
+    speak(session.last.say, ms / 1000);
     // 止まって10秒たったら、場面の最初から繰り返す
-    if (demo.done && demo.speed < 0.5) ended ??= now;
+    if (session.demo.done && session.demo.speed < 0.5) ended ??= session.now;
     else ended = null;
-    if (ended !== null && now - ended > 10) restart();
+    if (ended !== null && session.now - ended > 10) restart();
   }
 
   // 画面の試験と撮影で使う
@@ -234,7 +212,7 @@
       setVenue();
       $('scene').value = scene;
       restart();
-      source(seconds);
+      session.step(seconds);
       setLook({ ...Looks.planOf(plan), ...more });
       return { notice: $('notice').textContent, tone: $('stage').dataset.notice, speed: $('speed').querySelector('b').textContent };
     },

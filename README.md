@@ -20,7 +20,7 @@
 | `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
-| `apps/pilot/` | パイロット用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
+| `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
 | `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、操舵の判断、CockpitとTailの結合、設定の保存、Docsとの一致 |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 

@@ -12,8 +12,10 @@
   <section id="map">
     <canvas id="canvas"></canvas>
     <div id="notice" role="status"></div>
-    <div id="tags"><span>偽データ</span><span id="provisional"></span></div>
-    <div id="credit"></div>
+    <div id="foot">
+      <div id="tags"><span>偽データ</span><span id="provisional"></span><span id="forecast"></span></div>
+      <div id="credit"></div>
+    </div>
     <i id="unit"></i>
   </section>
   <section id="tiles">
@@ -35,16 +37,19 @@
   <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
   <button id="open" type="button">設定を変える</button>
   <button id="only" type="button">実際の大きさ</button>
+  <a href="chase.html">追走用</a>
 </form>
 
 <dialog id="settings" aria-label="設定">
   <form method="dialog">
     <div id="list"></div>
-    <div class="foot"><button id="wipe" type="button">軌跡を消す</button><button>閉じる</button></div>
+    <div class="foot"><button id="wipe" type="button">軌跡を消す</button><button id="fetch" type="button">予報を取る</button><button>閉じる</button></div>
   </form>
 </dialog>
 
 <script src="core.js"></script>
+<script src="mesh-sample.js"></script>
+<script src="mesh.js"></script>
 <script src="frame.js"></script>
 <script src="venues.js"></script>
 <!-- 公開しない会場の設定。無ければ読まない。README.mdを参照 -->
@@ -53,6 +58,7 @@
 <script src="lake.js"></script>
 <script src="field.js"></script>
 <script src="demo.js"></script>
+<script src="session.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>
 </body>
