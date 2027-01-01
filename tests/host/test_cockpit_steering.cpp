@@ -736,6 +736,23 @@ void test_corrupted_settings() {
         cockpit.run(600);
         check(waiting && cockpit.is(AxisPhase::kActive), "読み直した後は、中立を待って戻る");
     }
+
+    // 入力の検査が終わってから操舵の周期が始まるまでの間に、読み直しが終わった場合。
+    Cockpit late;
+    late.run(1000);
+    const bool found = corrupt(late.steering, make_settings());
+    late.run(19);
+    late.now += 1000;
+    late.input = late.monitor.step(late.sample(), late.now);
+    late.steering.begin(make_settings(), false, late.now);
+    bool zero = true;
+    late.each_command = [&] { zero &= !late.command.valid[0] && !late.command.valid[1]; };
+    late.command = late.steering.step(late.input, late.now);
+    late.each_command();
+    late.monitor.begin(make_settings(), late.now);
+    late.run(400);
+    check(found && zero && late.is(AxisPhase::kWaiting),
+          "操舵が先に新しい設定へ替わっても、前の設定で検査した入力を使わない");
 }
 
 void test_sender() {

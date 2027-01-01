@@ -61,6 +61,7 @@ class Steering {
     bool settings_corrupted_ = false;
     bool stopped_ = false;
     Axis axes_[kAxisCount];
+    TimeUs began_at_ = 0;
     TimeUs last_step_at_ = 0;
 };
 

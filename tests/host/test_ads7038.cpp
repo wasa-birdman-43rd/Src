@@ -248,14 +248,29 @@ void test_glitches() {
                 if (count++ == frame) f[1] ^= 0x10;
             };
             (in_command ? bench.model.spoil_command : bench.model.spoil_reply) = spoil;
+            const unsigned before = bench.adc.bad_frame_count();
             for (int ms = 0; ms < 300; ++ms) {
                 bench.tick();
                 ok &= bench.is(AxisPhase::kActive) || bench.is(AxisPhase::kHolding);
             }
             ok &= bench.clean() && bench.is(AxisPhase::kActive) && bench.adc.begin_count() == 1;
+            // 応答が化けたら、そのフレームだけを捨てる。9番目の応答は、もともと使わない。
+            const unsigned bad = bench.adc.bad_frame_count() - before;
+            ok &= in_command || bad == (frame == 8 ? 0 : 1);
         }
     }
-    check(ok, "どのフレームが送受信の途中で1回化けても、確定せずに戻る");
+    check(ok, "どのフレームが送受信の途中で1回化けても、捨てて、確定せずに戻る");
+
+    Bench bench;
+    bench.run(700);
+    int count = 0;
+    bench.model.spoil_reply = [&count](AdcFrame& f) {
+        if (count++ != 1) return;
+        f[2] ^= 0x20;
+        f[3] = adc_crc(f, 3);
+    };
+    bench.tick();
+    check(bench.cycle.bad_frames == 1 << 1, "CRCが正しくても、チャネルの番号が違えば捨てる");
 }
 
 void test_registers() {
@@ -291,13 +306,17 @@ void test_registers() {
     check(held && bench.clean() && bench.adc.begin_count() == 2,
           "ADCだけがリセットされたら、初期化し直して戻る");
 
-    bench.model.registers[0] |= 0x01;
-    bool found = false;
-    for (int ms = 0; ms < 8; ++ms) {
-        bench.tick();
-        found |= bench.cycle.device_fault;
+    for (const int bit : {0x01, 0x04}) {
+        bench.run(400);
+        bench.model.registers[0] |= static_cast<std::uint8_t>(bit);
+        bool found = false;
+        for (int ms = 0; ms < 8; ++ms) {
+            bench.tick();
+            found |= bench.cycle.device_fault;
+        }
+        check(found, "電圧低下と、内部の設定の誤りの印を、8 ms以内に見つける");
+        bench.model.reset();  // 印を消す
     }
-    check(found, "電圧低下の印を、8 ms以内に見つける");
 }
 
 }  // namespace

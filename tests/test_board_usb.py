@@ -295,6 +295,9 @@ class CalibrateTest(unittest.TestCase):
         actions = [prompt for prompt in self.asked if "Enter" in prompt]
         for prompt, word in zip(actions, ("左", "離", "右", "前", "離", "手前"), strict=True):
             self.assertIn(word, prompt)
+        captured = [command for command in self.board.commands if "cal_capture" in command]
+        for command, point in zip(captured, ("minus", "center", "plus") * 2, strict=True):
+            self.assertIn(f"point={point}", command)
         self.assertIn("  rudder.minus: 0 → 5000", self.shown)
 
     def test_one_axis(self):
@@ -308,6 +311,12 @@ class CalibrateTest(unittest.TestCase):
         self.assertEqual(self.calibrate("yny"), 0)
         self.assertEqual(self.board.saved["rudder"]["minus"], "5000")
         self.assertEqual(len([line for line in self.shown if "取り込めない" in line]), 2)
+
+    def test_ended_by_board(self):
+        self.board = FakeCockpit()
+        self.board.refusals = ["not_in_maintenance"]
+        with self.assertRaises(board_usb.Refused):
+            self.calibrate("y")
 
     def test_not_saved(self):
         self.assertEqual(self.calibrate("yyn"), 1)

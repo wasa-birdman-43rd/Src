@@ -13,7 +13,7 @@ bool is_steering(AxisPhase phase) {
 void Steering::begin(const Settings& settings, bool skip_neutral, TimeUs now) {
     settings_.seal(settings);
     settings_corrupted_ = false;
-    last_step_at_ = now;
+    began_at_ = last_step_at_ = now;
     for (int i = 0; i < kAxisCount; ++i) {
         axes_[i] = Axis{};
         if (is_valid(settings.axis[i])) axes_[i].phase = AxisPhase::kWaiting;
@@ -22,7 +22,7 @@ void Steering::begin(const Settings& settings, bool skip_neutral, TimeUs now) {
 }
 
 void Steering::update_phase(Axis& axis, const InputState& input, const AxisInput& in, TimeUs now) {
-    if (axis.phase == AxisPhase::kUncalibrated || !input.started) return;
+    if (axis.phase == AxisPhase::kUncalibrated) return;
 
     // 取込みが止まっていれば、止まった時刻から候補とみなす。
     const bool stalled = now - input.updated_at >= kInputStallUs;
@@ -47,19 +47,21 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
     const TimeUs elapsed = std::clamp<TimeUs>(now - last_step_at_, 0, kMaxStepUs);
     last_step_at_ = now;
 
+    // begin()より前に検査した入力は、前の設定によるものなので使わない。
+    const bool started = input.started && input.updated_at > began_at_;
     Settings settings{};
-    settings_corrupted_ = !settings_.open(settings) || (input.started && !input.settings_ok);
+    settings_corrupted_ = !settings_.open(settings) || (started && !input.settings_ok);
     for (int i = 0; i < kAxisCount; ++i) {
         Axis& axis = axes_[i];
         const bool was_steering = is_steering(axis.phase);
         if (settings_corrupted_) {
             axis.phase = AxisPhase::kFault;
             axis.skip_neutral = false;
-        } else {
+        } else if (started) {
             update_phase(axis, input, input.axis[i], now);
         }
         // 0・無効を送る。滑らかに戻すのは、Tailの役割。入力が無い周期の値（0）は、操縦桿の端にあたる。
-        if (stopped_ || !input.started || !is_steering(axis.phase)) continue;
+        if (stopped_ || !started || !is_steering(axis.phase)) continue;
         const AxisSettings& s = settings.axis[i];
         const float target = shape_command(s, stick_deflection(s, input.axis[i].code));
         // 有効にした直後は、今の操縦桿の値から始める。0から始めると、Tailがすぐに追いついて

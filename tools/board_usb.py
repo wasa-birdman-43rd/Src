@@ -217,6 +217,8 @@ def capture_stick(port, axis, read, show):
             ok, values = ask(port, f"cal_capture axis={axis} point={point}")
             if ok:
                 break
+            if values["code"] == "not_in_maintenance":  # 取り込んだ値は、再起動で消えている
+                raise Refused("基板が再起動し、整備モードが終わっている。初めからやり直す")
             show(f"  取り込めない: {reason(values)}")
 
 
@@ -269,7 +271,14 @@ def maintain(port, read=input, show=print):
     return 0
 
 
-ONLY_FOR = {"adc": "cockpit", "cal": "cockpit", "maint": "tail"}
+# 使える基板が決まっているコマンド
+ONLY_FOR = {
+    "adc": ("cockpit",),
+    "cal": ("cockpit",),
+    "maint": ("tail",),
+    "get": tuple(GROUPS),
+    "write": tuple(GROUPS),
+}
 
 
 def main():
@@ -288,7 +297,7 @@ def main():
     try:
         with serial.serial_for_url(args.port, baudrate=115200, write_timeout=2) as port:
             board = request(port, "hello")["board"]
-            if ONLY_FOR.get(args.command, board) != board:
+            if board not in ONLY_FOR.get(args.command, (board,)):
                 sys.exit(f"{args.command} は、{board} では使えない")
             if args.command == "maint":
                 return maintain(port)

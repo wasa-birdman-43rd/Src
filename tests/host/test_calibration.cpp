@@ -16,6 +16,7 @@ struct Bench {
     Cockpit cockpit;
     Maintenance maintenance{cockpit.steering};
     Settings draft = kDefaultSettings;
+    AdcAverager averager;
     bool on_battery = true;
 
     std::string send(const std::string& command, const std::string& arguments = "") {
@@ -31,7 +32,6 @@ struct Bench {
     }
 
     AdcAverage average() {
-        AdcAverager averager;
         for (int i = 1;; ++i) {
             cockpit.tick();
             if (const auto result = averager.add(cockpit.sample())) {
@@ -41,8 +41,11 @@ struct Bench {
         }
     }
 
+    // 校正しない方の操縦桿は、別の位置に置く。
     std::string capture_at(double position, const std::string& arguments) {
-        for (Joystick& stick : cockpit.stick) stick = Joystick(position);
+        const bool elevator = arguments.find("axis=elevator") != std::string::npos;
+        cockpit.stick[kRudder] = Joystick(elevator ? 0.3 : position);
+        cockpit.stick[kElevator] = Joystick(elevator ? position : 0.3);
         return send("cal_capture", arguments);
     }
 };
