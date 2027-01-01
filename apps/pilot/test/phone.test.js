@@ -2,13 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
-const Lake = require('../web/lake.js');
 const { Phone, rollOf } = require('../web/phone.js');
 const { Session } = require('../web/session.js');
+const { near, biwa, fuji } = require('./helpers.js');
 
-const biwa = new Core.Site(Venues.biwa, Lake);
-const fuji = new Core.Site(Venues.fujikawa);
-const near = (a, b, d, m) => assert.ok(Math.abs(a - b) <= d, `${m || ''} ${a} ${b}`);
 
 // 遠い所を、向きbrgへ、毎秒v [m] で歩く。tは1秒ごと
 function walk(site, { brg, v, gain = 1, seconds, from = { lat: 43, lon: 141 } }) {

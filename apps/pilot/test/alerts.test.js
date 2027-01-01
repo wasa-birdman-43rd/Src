@@ -3,11 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
-const Lake = require('../web/lake.js');
 const { Session } = require('../web/session.js');
+const { near, biwa } = require('./helpers.js');
 
-const biwa = new Core.Site(Venues.biwa, Lake);
-const near = (a, b, d, m) => assert.ok(Math.abs(a - b) <= d, `${m || ''} ${a} ${b}`);
 
 test('遅い：境目を0.5 s下回ったら出し、戻る境目は上にする。止まっているときと、計器が食い違う間は出さない', () => {
   const s = new Core.Slow({ slow: 6.5, fast: 6.8 });

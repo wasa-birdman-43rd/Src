@@ -7,6 +7,7 @@ const Lake = require('../web/lake.js');
 const Frame = require('../web/frame.js');
 const Looks = require('../web/looks.js');
 const { Demo, scenesOf } = require('../web/demo.js');
+const { biwa } = require('./helpers.js');
 
 test('案：どれも使える値だけでできていて、互いに違う', () => {
   for (const p of Looks.PLANS) {
@@ -22,6 +23,11 @@ test('設定：1つ変えると案から外れ、残した設定はそのまま�
   assert.deepEqual(Looks.clean(JSON.parse(JSON.stringify(s))), s);
   assert.equal(Looks.planFor({ ...Looks.planOf('2'), voice: '1', slow: '1' }), '2', '声と「遅い」は、見た目の案に含めない');
   assert.equal(Looks.planFor({ ...Looks.planOf('2'), warn: 'inside' }), null);
+});
+
+test('案：選び直しても、声と「遅い」の設定は残る', () => {
+  const now = { ...Looks.planOf('5'), color: 'dark', voice: '1', slow: '1' };
+  assert.deepEqual(Looks.choose(now, '2'), { ...Looks.planOf('2'), voice: '1', slow: '1' });
 });
 
 test('設定：声の設定も残る。「全体」では北が上で、案4と同じ見え方になる', () => {
@@ -64,7 +70,7 @@ for (const venue of Object.values(Venues)) {
 }
 
 test('通し：琵琶湖を最後まで飛んでも、禁止区域の知らせは出ない', () => {
-  const { d, words } = play(new Core.Site(Venues.biwa, Lake), 'launch', 6500);
+  const { d, words } = play(biwa, 'launch', 6500);
   assert.ok(d.done);
   assert.deepEqual(words, ['']);
 });

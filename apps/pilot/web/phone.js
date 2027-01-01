@@ -238,7 +238,6 @@
       this.button.textContent = this.on ? '偽データに戻す' : 'スマホで試す';
       this.level.hidden = !this.on;
       this.rate.closest('label').firstChild.data = this.on ? '動き' : '速さ';
-      document.body.classList.toggle('trial', this.on);
     }
 
     // 画面を進める時間と、動きの倍率。スマホで試すときは、時間でなく、動いた距離を倍にする

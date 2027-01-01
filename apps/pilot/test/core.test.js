@@ -4,13 +4,10 @@ const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
-const Frame = require('../web/frame.js');
+const { biwa: site, fuji: field, flight, position } = require('./helpers.js');
 
-const site = new Core.Site(Venues.biwa, Lake);
-const field = new Core.Site(Venues.fujikawa);
 const shore = site.shore;
-const flight = (d) => Frame.decode(Frame.encodeFlight(d));
-const position = (d) => Frame.decode(Frame.encodePosition({ fix: 4, age: 0.05, lat: 35.121, lon: 138.6317, gs: 7, track: 10, acc: 0.5, ...d }));
+const located = (d) => position({ fix: 4, age: 0.05, lat: 35.121, lon: 138.6317, gs: 7, track: 10, acc: 0.5, ...d });
 const during = (from, to, fn) => {
   for (let i = from * 10; i < to * 10; i++) fn(i / 10, i);
 };
@@ -19,8 +16,8 @@ const during = (from, to, fn) => {
 
 test('届かなくなった値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 1, t: 0, pitot: 7.1, alt: 3, rpm: 90, heading: 10 })), 100);
-  s.push(Frame.decode(Frame.encodePosition({ seq: 1, fix: 4, age: 0.1, lat: 35.3, lon: 136.1, gs: 7, track: 10 })), 100);
+  s.push(flight({ seq: 1, t: 0, pitot: 7.1, alt: 3, rpm: 90, heading: 10 }), 100);
+  s.push(position({ seq: 1, fix: 4, age: 0.1, lat: 35.3, lon: 136.1, gs: 7, track: 10 }), 100);
   let v = s.read(100.5);
   assert.equal(v.speed, 7.1);
   assert.ok(v.pos);
@@ -35,15 +32,15 @@ test('届かなくなった値は消える', () => {
 
 test('基板の中で古くなった位置も消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodePosition({ seq: 1, fix: 4, age: 2, lat: 35.3, lon: 136.1, gs: 7, track: 10 })), 100);
+  s.push(position({ seq: 1, fix: 4, age: 2, lat: 35.3, lon: 136.1, gs: 7, track: 10 }), 100);
   assert.equal(s.read(100).pos, null);
 });
 
 test('ピトー管だけが切れたら風車の値を出し、どちらの値かを示す', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 1, t: 0, pitot: 0, wind: 7.3 })), 0);
+  s.push(flight({ seq: 1, t: 0, pitot: 0, wind: 7.3 }), 0);
   assert.deepEqual([s.read(0).speed, s.read(0).speedFrom], [0, 'ピトー管']);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 2, t: 0, wind: 7.3 })), 0);
+  s.push(flight({ seq: 2, t: 0, wind: 7.3 }), 0);
   assert.deepEqual([s.read(0).speed, s.read(0).speedFrom], [7.3, '風車']);
 });
 
@@ -63,9 +60,9 @@ test('速度と高度は3文字までで出す', () => {
 });
 
 test('位置：対地速度、向き、誤差が無いときは、0でなく無効と分かる', () => {
-  const m = position({ gs: null, track: null, acc: null });
+  const m = located({ gs: null, track: null, acc: null });
   assert.deepEqual([m.gs, m.track, m.acc], [null, null, null]);
-  const z = position({ gs: 0, track: 0, acc: 0 });
+  const z = located({ gs: 0, track: 0, acc: 0 });
   assert.deepEqual([z.gs, z.track, z.acc], [0, 0, 0]);
 });
 
@@ -74,7 +71,7 @@ test('位置：誤差が大きい位置は使わず、上限の前後で揺れ�
   const seen = [];
   during(0, 30, (t, seq) => {
     store.push(flight({ seq, t: t * 1000 }), t);
-    store.push(position({ seq, acc: 5 + 0.25 * Math.sin(t * 7) }), t);
+    store.push(located({ seq, acc: 5 + 0.25 * Math.sin(t * 7) }), t);
     const ok = !!store.read(t).pos;
     if (seen.at(-1) !== ok) seen.push(ok);
   });
@@ -87,7 +84,7 @@ test('位置：基板が同じ内容を送り続けたら、位置も古い値�
     const store = new Core.Store(field);
     during(0, 5, (t, seq) => {
       store.push(flight({ seq, t: Math.min(t, 2) * 1000, pitot: 7 }), t);
-      store.push(position({ seq: same ? Math.min(seq, 20) : seq }), t);
+      store.push(located({ seq: same ? Math.min(seq, 20) : seq }), t);
     });
     assert.equal(store.read(4.9).pos, null);
   }
@@ -107,7 +104,7 @@ test('データ：飛行のデータだけが届かないときも、途切れ�
   store.push(null, 0);
   assert.equal(store.read(0).unreadable, true);
   store.push(flight({ t: 1, pitot: 7 }), 1);
-  store.push(position({ seq: 1 }), 9);
+  store.push(located({ seq: 1 }), 9);
   assert.equal(store.read(9).silence, 8);
 });
 
@@ -132,7 +129,7 @@ test('位置：誤差が大きくなった後は、良い値が1 s続いてか�
     const store = new Core.Store(field);
     return (t, seq) => {
       store.push(flight({ seq, t: t * 1000 }), t);
-      if (acc(t) !== 0) store.push(position({ seq, acc: acc(t) }), t);
+      if (acc(t) !== 0) store.push(located({ seq, acc: acc(t) }), t);
       return !!store.read(t).pos;
     };
   };
@@ -155,7 +152,7 @@ test('位置：位置の連番だけが進まなくなったら、約1.5 sで使
   const seen = {};
   during(0, 5, (t, seq) => {
     store.push(flight({ seq, t: t * 1000, pitot: 7 }), t);
-    store.push(position({ seq: Math.min(seq, 20) }), t);
+    store.push(located({ seq: Math.min(seq, 20) }), t);
     seen[t] = store.read(t);
   });
   assert.ok(seen[3.3].pos);
@@ -213,7 +210,7 @@ const broken = (where, sec) => {
   const t = new Core.Trail(where.venue.trail);
   during(0, 30, (now, seq) => {
     store.push(flight({ seq, t: now * 1000 }), now);
-    if (now < 10 || now >= 10 + sec) store.push(position({ seq, lat: where.venue.origin.lat + (now * 7) / 111195, lon: where.venue.origin.lon }), now);
+    if (now < 10 || now >= 10 + sec) store.push(located({ seq, lat: where.venue.origin.lat + (now * 7) / 111195, lon: where.venue.origin.lon }), now);
     const v = store.read(now);
     t.push(v.pos, v.posAt);
   });

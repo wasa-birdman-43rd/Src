@@ -2,13 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
-const Venues = require('../web/venues.js');
-const Lake = require('../web/lake.js');
 const { Mesh, Forecast } = require('../web/mesh.js');
 const { missions, makeDemo } = require('../web/mission.js');
 const { Session } = require('../web/session.js');
+const { biwa: site } = require('./helpers.js');
 
-const site = new Core.Site(Venues.biwa, Lake);
 const fly = (key, more, each = () => {}) => {
   const s = new Session(site, key);
   let end = null;
@@ -38,7 +36,7 @@ test('想定：西へ出て、左へパイロンを回り、疲れて、帰る�
   const s = fly('plan', 15, ({ demo: d }, { v, danger, ahead }) => {
     const w = Core.notice(v, danger, 'early', ahead)?.word || '';
     if (words.at(-1) !== w) words.push(w);
-    if (d.phase === 'turn' && psi !== null) turned += Core.norm360(d.psi - psi + 180) - 180;
+    if (d.phase === 'turn' && psi !== null) turned += Core.norm180(d.psi - psi);
     psi = d.psi;
     if (d.events.launch && !d.done) {
       low = Math.min(low, d.speed);
@@ -94,7 +92,7 @@ test('想定：予報は、端末に残した予報や見本より先に、想�
   assert.ok(new Mesh(s.demo.mesh).grid(7.5 * 3600).length > 50);
   // 場所によって、向きも強さも違う
   const lake = new Mesh(s.demo.mesh).grid(7.8 * 3600).filter((k) => site.shore.signed(site.proj.toXY(k)) > 0);
-  const turn = lake.map((k) => Core.norm360(k.to - f.at(100, site.venue.base).to + 180) - 180);
+  const turn = lake.map((k) => Core.norm180(k.to - f.at(100, site.venue.base).to));
   const speed = lake.map((k) => k.speed);
   assert.ok(Math.max(...turn) - Math.min(...turn) > 60, `${turn}`);
   assert.ok(Math.max(...speed) > 2 * Math.min(...speed) && Math.max(...speed) < 5, `${speed}`);
@@ -119,7 +117,7 @@ test('想定：旋回、傾き、舵の向きがそろい、値が跳ばない',
       n++;
     }
     const g = { speed: d.speed, pitch: d.gauge().pitch, track: d.track };
-    if (old && !d.done) assert.ok(Math.abs(g.speed - old.speed) < 0.35 && Math.abs(Core.norm360(g.track - old.track + 180) - 180) < 3, `${d.t} ${JSON.stringify([old, g])}`);
+    if (old && !d.done) assert.ok(Math.abs(g.speed - old.speed) < 0.35 && Math.abs(Core.norm180(g.track - old.track)) < 3, `${d.t} ${JSON.stringify([old, g])}`);
     if (old && d.phase !== 'out') assert.ok(Math.abs(g.pitch - old.pitch) < 2, `${d.t} ${old.pitch} ${g.pitch}`);
     old = g;
   });

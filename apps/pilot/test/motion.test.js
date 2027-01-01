@@ -6,9 +6,8 @@ const Frame = require('../web/frame.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
 const { Session } = require('../web/session.js');
+const { near, biwa: site, flight, motion, control } = require('./helpers.js');
 
-const near = (a, b, e, name = '') => assert.ok(Math.abs(a - b) <= e, `${name} ${a} と ${b}`);
-const site = new Core.Site(Venues.biwa, Lake);
 
 test('形：姿勢と操舵も20バイトで、往復しても値と符号が変わらない。無い値はnull', () => {
   const m = { roll: -3.25, pitch: 1.5, turn: -4.99, climb: -0.35, load: 0.98, temp: -2.5 };
@@ -29,10 +28,10 @@ test('形：姿勢と操舵も20バイトで、往復しても値と符号が変
 
 test('傾き：古い値と、時刻の進まない値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 1, t: 100, roll: 5 })), 0);
+  s.push(motion({ seq: 1, t: 100, roll: 5 }), 0);
   assert.equal(s.read(0.5).roll, 5);
   assert.equal(s.read(1.5).roll, null);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 2, t: 100, roll: 5 })), 1.5);
+  s.push(motion({ seq: 2, t: 100, roll: 5 }), 1.5);
   assert.equal(s.read(1.6).roll, null, '基板の時刻が止まっている');
 });
 
@@ -45,7 +44,7 @@ test('形：右の傾き、機首上げ、右旋回、上昇は、正の数と�
 test('操舵：割合を舵面の角度に直す。正と負で別の値を使い、向きは変えない', () => {
   const read = (d) => {
     const s = new Core.Store(site);
-    s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, ...d })), 0);
+    s.push(control({ seq: 1, t: 100, ...d }), 0);
     s.read(0.1);
     return s.read(0.1); // 2回読んでも、2回は掛けない
   };
@@ -93,7 +92,7 @@ test('操舵：偽データでは、左右とも、入力と同じ向きに舵�
 
 test('操舵：古い値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2, servoBattery: 12.1 })), 0);
+  s.push(control({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2, servoBattery: 12.1 }), 0);
   near(s.read(0.5).rudder, (5 * Core.STEER.rudder.plus) / 100, 1e-9);
   const v = s.read(1.5);
   for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd', 'rudderAmp', 'elevatorAmp', 'servoBattery']) assert.equal(v[k], null, k);
@@ -101,13 +100,13 @@ test('操舵：古い値は消える', () => {
 
 test('抜けたデータ：飛行データの連番だけで数え、送り直しと再起動は数えない', () => {
   const s = new Core.Store(site);
-  const f = (seq, t) => s.push(Frame.decode(Frame.encodeFlight({ seq, t, pitot: 7 })), t / 1000);
+  const f = (seq, t) => s.push(flight({ seq, t, pitot: 7 }), t / 1000);
   f(250, 100);
   f(253, 400); // 2個抜けた
   for (let i = 0; i < 10; i++) f(253, 400); // 同じ内容
   f(1, 800); // 254、255、0の3個が抜けた
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 1, t: 100, roll: 1 })), 0.8);
-  s.push(Frame.decode(Frame.encodeMotion({ seq: 9, t: 900, roll: 1 })), 0.9);
+  s.push(motion({ seq: 1, t: 100, roll: 1 }), 0.8);
+  s.push(motion({ seq: 9, t: 900, roll: 1 }), 0.9);
   f(0, 10); // 再起動
   assert.equal(s.read(1).lost, 5);
 });
