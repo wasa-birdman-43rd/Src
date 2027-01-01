@@ -49,15 +49,20 @@ class Task {
     // これまでで最も少なかった、スタックの空き [バイト]
     std::uint32_t stack_free() const { return uxTaskGetStackHighWaterMark(handle_); }
 
+    // 内蔵WDTが見張っているか。falseなら、止まっても内蔵WDTでは再起動しない。
+    bool watched() const { return watched_; }
+
   private:
     static void enter(void* self) {
-        esp_task_wdt_add(nullptr);
-        static_cast<Task*>(self)->function_(static_cast<Task*>(self)->argument_);
+        auto* task = static_cast<Task*>(self);
+        task->watched_ = esp_task_wdt_add(nullptr) == ESP_OK;
+        task->function_(task->argument_);
     }
 
     TaskFunction_t function_;
     void* argument_;
     TaskHandle_t handle_;
+    std::atomic<bool> watched_ = false;
     StaticTask_t control_;
     StackType_t stack_[kStackBytes];
 };
@@ -70,7 +75,7 @@ template <typename Work>
     TickType_t woke_at = xTaskGetTickCount();
     while (true) {
         work(core::TimeUs{esp_timer_get_time()});
-        esp_task_wdt_reset();
+        esp_task_wdt_reset();  // 見張りに入っていなければ失敗する。watched() で分かる
         if (beat) beat->fetch_add(1, std::memory_order_relaxed);
         // 遅れたときは、遅れた回数だけ続けて動かすことはせず、今から数え直す。
         if (!xTaskDelayUntil(&woke_at, pdMS_TO_TICKS(period_ms))) woke_at = xTaskGetTickCount();

@@ -42,7 +42,7 @@ struct Sealed {
     }
 
     // 先に写してから検査する。検査した値と使う値を同じにするため。
-    bool open(T& out) const {
+    [[nodiscard]] bool open(T& out) const {
         std::memcpy(&out, &value, sizeof(out));
         return magic == kMagic && crc == crc32(&out, sizeof(out));
     }

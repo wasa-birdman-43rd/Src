@@ -13,9 +13,12 @@
 namespace cockpit {
 
 // 仮。Cockpit仕様 §8.12は未凍結。
-inline constexpr int kDebounceSamples = 3;            // 同じ値がこの回数続いたら採用する（15 ms）
-inline constexpr TimeUs kLongPressUs = 500'000;       // 長押しとみなすまで
-inline constexpr TimeUs kStuckUs = 3'000'000;         // 固着とみなすまで
+inline constexpr int kDebounceSamples = 3;       // 同じ値がこの回数続いたら採用する（15 ms）
+inline constexpr TimeUs kLongPressUs = 500'000;  // 長押しとみなすまで
+inline constexpr TimeUs kStuckUs = 3'000'000;    // 固着とみなすまで
+// 1回の押下で動かす量の上限。線の短絡で押しっぱなしになっても、操縦桿で打ち消せる量に収める。
+// 42代の範囲（操縦桿±400目盛り、トリム±1300目盛り）なら390目盛り。範囲を変えたら見直す。
+inline constexpr float kMaxChangePerPress = 3000;
 inline constexpr TimeUs kStuckReleaseUs = 1'000'000;  // 固着を解除するまで離しておく時間
 
 class TrimButton {
@@ -24,6 +27,9 @@ class TrimButton {
 
     // 押した瞬間だけtrueを返す。
     bool update(bool raw_pressed, TimeUs now);
+
+    // この押下で変えてよい残りの量に収める。
+    float limit(float change);
 
     // 一度離すまで、この押下を無視する。
     void ignore_until_released() { enabled_ = enabled_ && !pressed_; }
@@ -39,6 +45,7 @@ class TrimButton {
     bool stuck_ = false;
     int different_samples_ = 0;
     TimeUs changed_at_ = 0;
+    float changed_ = 0;  // この押下で変えた量
 };
 
 class Trim {

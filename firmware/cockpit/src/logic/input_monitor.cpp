@@ -175,7 +175,7 @@ const InputState& InputMonitor::step(const AdcCycle& cycle, TimeUs now) {
     const bool stalled = now - previous >= kInputStallUs;
     state_.updated_at = now;
 
-    Settings settings;
+    Settings settings{};
     state_.settings_ok = settings_.open(settings);
     if (!state_.settings_ok) return state_;
 
