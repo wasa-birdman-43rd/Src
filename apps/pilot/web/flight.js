@@ -72,16 +72,19 @@
   });
 
   $('at').max = END;
-  let drag = false;
+  let dragging = false;
   $('at').oninput = () => {
-    drag = true; // つまみを動かす間は、見出しだけを変える
+    dragging = true; // つまみを動かす間は、見出しだけを変える
     t = Number($('at').value);
     show();
   };
-  $('at').onchange = () => {
-    drag = false;
+  const drop = () => {
+    if (!dragging) return;
+    dragging = false;
     jump(Number($('at').value));
   };
+  // 元の位置へ戻して離すと、changeは届かない
+  for (const name of ['change', 'pointerup', 'pointercancel', 'blur']) $('at').addEventListener(name, drop);
   $('part').replaceChildren(...PARTS.map(([, name], i) => new Option(name, i)));
   $('part').onchange = () => {
     jump(PARTS[$('part').value][0]);
@@ -113,7 +116,7 @@
     if (acc < 0.1) return;
     const dt = acc;
     acc = 0;
-    if (!playing || drag || t >= END || !ready.size) return;
+    if (!playing || dragging || t >= END || !ready.size) return;
     jump(t + dt * (Number($('rate').value) || PARTS[partAt(t)][3]));
   }
 

@@ -618,7 +618,8 @@
     }
   }
 
-  const fix = (x, n) => (num(x) ? x.toFixed(n) : '—');
+  // 丸めて0になる負の値には、符号を付けない
+  const fix = (x, n) => (num(x) ? x.toFixed(n).replace(/^-(0(\.0+)?)$/, '$1') : '—');
   // 正と負を言葉にする。符号の向きを覚えていなくても読めるように。
   const sided = (x, plus, minus, n) => {
     const s = fix(num(x) ? Math.abs(x) : x, n);
@@ -628,7 +629,7 @@
   const rudderWord = (x, n = 0) => (num(x) ? `${sided(x, '右', '左', n)}°` : '—');
   const elevatorWord = (x, n = 0) => (num(x) ? `${sided(x, '上', '下', n)}°` : '—');
   // 3文字までに収める。10以上は小数を出さない。
-  const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
+  const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? fix(x, 1) : String(Math.round(x)));
 
   // 画面の中の点aから点bへ引いた線が、枠 [左, 上, 右, 下] から出る所。aが枠の外か、2点が重なるときはnull
   function edge(a, b, [x0, y0, x1, y1]) {

@@ -87,7 +87,7 @@
         let end = right;
         for (const [key, name, color] of [...c.lines].reverse()) {
           const v = shown?.[key];
-          end -= write(Core.num(v) ? v.toFixed(c.digits).replace(/^-(0(\.0)?)$/, '$1') : '—', end, y0 + 12, { size: 15, bold: 700, color: INK, align: 'right' }) + 4;
+          end -= write(Core.fix(v, c.digits), end, y0 + 12, { size: 15, bold: 700, color: INK, align: 'right' }) + 4;
           if (!name) continue;
           end -= write(name, end, y0 + 12, { align: 'right' }) + 4;
           g.fillStyle = color;
