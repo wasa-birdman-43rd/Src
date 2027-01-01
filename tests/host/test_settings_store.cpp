@@ -180,7 +180,7 @@ void test_owner() {
 void test_cockpit() {
     constexpr Owner owner = {Board::kCockpit, cockpit::kSettingsVersion, {1, 2, 3, 4, 5, 6}};
     cockpit::Settings value{};
-    value.axis[1].high = {50000, 4500};
+    value.axis[1].plus = 50000;
     value.trim = {200, 3000};
     Flash flash;
     const bool stored = save(flash, owner, value);

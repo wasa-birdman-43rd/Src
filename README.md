@@ -2,7 +2,7 @@
 
 操舵基板（Cockpit・Tail）と計測基板のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：操縦桿では、舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。Tailはサーボと通信し、舵の位置を読みます。PCからUSBで、基板の種類、版、状態を読めます。Tailは、USBから整備モードに入ると、舵を1台ずつゆっくり動かせます。設定（舵の中立や上下限）もUSBで読み書きできます。ADCとCANは未実装です。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
+> **現在の状態（2027-01-01）**：操縦桿では、舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。Cockpitは操縦桿を1 msごとに読み、操舵の指令を計算します。CANが未実装なので、指令はまだTailへ届きません。Tailはサーボと通信し、舵の位置を読みます。PCからUSBで、基板の種類、版、状態を読み、設定を読み書きできます。Cockpitでは操縦桿の校正、Tailでは舵を1台ずつ動かすこともできます。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -19,16 +19,18 @@
 | `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（破損を見つける） |
 | `firmware/common/board/external_watchdog.hpp` | 外部ウォッチドッグへの信号。操舵に必要なタスクが進んだときだけ反転する |
 | `firmware/common/platform/tasks.hpp` | 操舵に必要なタスクを一定の周期で動かし、内蔵ウォッチドッグで見張る |
-| `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
+| `firmware/common/platform/latest.hpp`、`firmware/common/platform/request_box.hpp` | タスクの間で渡す最新値と、USBから操舵のタスクへ渡す要求 |
+| `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存と、USBで読み書きする項目の表。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
 | `firmware/common/protocol/usb_line.hpp`、`firmware/common/platform/usb_service.hpp` | PCからUSBで届いた要求に答える |
 | `firmware/common/partitions.csv` | フラッシュの区画。全基板で共通 |
-| `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
+| `firmware/cockpit/src/logic/` | CockpitのADCの手順、入力の検査、操舵指令、トリムの判断、整備モード、校正。ハードウェアに依存せず、PC上で試験する |
+| `firmware/cockpit/src/drivers/adc_spi.hpp` | 外付けADC（ADS7038）とのSPI通信 |
 | `firmware/tail/src/logic/` | Tailの操舵の判断、整備モード、設定の項目。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/drivers/ics_uart.hpp` | サーボとの1本線の通信（ICS）。送受信の切替えを含む |
 | `firmware/measurement/src/logic/` | 計測基板のセンサーの手順と、記録の形式。ハードウェアに依存せず、PC上で試験する |
 | `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、サーボとの通信の中身、整備モード、設定の保存と読み書き、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
-| `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む。Tailの舵を動かし、設定を読み書きする |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、ADCとサーボとの通信の中身、整備モード、操縦桿の校正、設定の保存と読み書き、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
+| `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む。設定を読み書きし、操縦桿を校正し、Tailの舵を動かす |
 | `tools/measurement_log.py` | 計測基板のmicroSDの記録をCSVに変換する |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 | `tests/check_rules.py`、`.clang-tidy` | [コーディング規則](AGENTS.md#コーディング規則) のうち、機械で分かるものの検査 |
@@ -70,7 +72,7 @@ python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に�
 python tools/board_usb.py COM5 status
 ```
 
-`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。電圧と電流は未実装なので、まだ出ません。
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。Cockpitでは、操縦桿の指令（10000が100 %）と、入力の異常の種類を読めます。電圧と電流は未実装なので、まだ出ません。
 
 ### 舵を1台ずつ動かす（整備モード）
 
@@ -82,16 +84,29 @@ python tools/board_usb.py COM5 maint
 
 入ると、舵は今の位置で止まります。`r 7550` でラダーが7550へ、`e +5` でエレベーターの止める位置が5だけ、ゆっくり動きます。`s` で止まり、`q` で終わります。終わるときと、PCとの通信が3 s途絶えたときは、基板が再起動して通常に戻ります。操縦桿の指令が届いている間は入れません。
 
+### 操縦桿を校正する
+
+Cockpitだけの機能です。**実機では何も確かめていません。** 電池をつないで動かし、USBもつないで始めます。電池で動いていなければ取り込みません。
+
+```sh
+python tools/board_usb.py COM5 adc        # 操縦桿の値を読む
+python tools/board_usb.py COM5 cal        # 校正する
+```
+
+`cal` は、ラダーは左・中立・右、エレベーターは前・中立・手前の順に、操縦桿の位置を案内します。その位置で止めてEnterを押すと、0.1 s分の平均を取り込みます。向きは取り込んだ値から決まるので、操縦桿を逆向きに付けていても、設定を直す必要はありません。最後に `y` と答えると保存し、基板が再起動します。片方の軸だけをやり直せますが、両方の軸がそろうまで保存できません。
+
+校正の間、操舵の指令は0・無効になります。終わるときと、PCとの通信が3 s途絶えたときは、基板が再起動して通常に戻ります。
+
 ### 設定を読み書きする
 
-Tailだけの機能です。舵の中立、上下限、向き、操縦桿とトリムの範囲、発進時のトリムを、ビルドし直さずに変えられます。**実機では何も確かめていません。**
+CockpitとTailの機能です。ビルドし直さずに、Tailでは舵の中立、上下限、向き、操縦桿とトリムの範囲、発進時のトリムを、Cockpitでは操縦桿の操舵感（なめらかさ、不感帯、効き、中央の穏やかさ）、トリムの量、校正した値を変えられます。**実機では何も確かめていません。**
 
 ```sh
 python tools/board_usb.py COM5 get tail.txt      # 今の設定を読み、ファイルに控えを残す
 python tools/board_usb.py COM5 write tail.txt    # ファイルの設定を書き込む
 ```
 
-1. `get` で控えを作り、ファイルの値を直します。設定を保存していない基板では、全部0になります。舵の位置は、上の整備モードで調べられます。
+1. `get` で控えを作り、ファイルの値を直します。設定を保存していない基板では、Tailは全部0、Cockpitは校正の値だけが0になります。舵の位置は、上の整備モードで調べられます。操縦桿の校正の値は、`cal` で取り込みます。
 2. `write` は、今の設定との違いを表示し、`y` と答えると書き込みます。範囲外の値があれば、何も保存しません。
 3. 基板が再起動し、読み直した値がファイルと一致したかを表示します。操縦桿で舵が動くようになったら（今は未実装）、舵面の向きも目で確かめてください。
 

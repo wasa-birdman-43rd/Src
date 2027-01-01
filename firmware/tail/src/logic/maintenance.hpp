@@ -7,13 +7,11 @@
 #include <cstdint>
 #include <optional>
 
+#include "core/maintenance.hpp"
 #include "protocol/usb_line.hpp"
 #include "steering.hpp"
 
 namespace tail {
-
-inline constexpr TimeUs kKeepAliveUs = 3'000'000;  // 仮。要求がこの間届かなければ、通常へ戻る
-inline constexpr TimeUs kExitDelayUs = 200'000;    // 仮。maint_exitの応答を送り終えるまで待つ
 
 enum class MaintenanceCommand : std::uint8_t {
     kEnter,

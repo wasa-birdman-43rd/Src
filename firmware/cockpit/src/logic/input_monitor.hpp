@@ -43,6 +43,11 @@ enum AdcResult : int {
 };
 inline constexpr int kAdcFrameCount = kAdcResultCount + 1;  // 最後の1つは、レジスタの読み戻し
 
+inline constexpr int wiper_result(int axis) {
+    return axis == kRudder ? kRudderWiper : kElevatorWiper;
+}
+inline constexpr int rtn_result(int axis) { return axis == kRudder ? kRudderRtn : kElevatorRtn; }
+
 struct AdcCycle {
     std::uint16_t code[kAdcResultCount];
     std::uint16_t bad_frames;  // CRC、ID、形式が異常なフレームのビット。ビット0が最初のフレーム
