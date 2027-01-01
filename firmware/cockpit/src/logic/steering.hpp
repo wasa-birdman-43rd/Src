@@ -1,7 +1,7 @@
 // Cockpitの操舵の判断。検査した入力から、操舵指令を決める。
 //
-// ESP-IDFとFreeRTOSに依存しない。Steeringは操舵制御タスク（10 ms）、StickSenderは
-// CAN送信タスク（20 ms）だけから呼ぶ。動作の正本は、DocsのCockpit仕様 §12.4〜§12.6 と §13。
+// ESP-IDFとFreeRTOSに依存しない。Steeringは操舵制御タスク（10 ms）から、StickSenderは
+// CANのタスクから20 msごとに呼ぶ。動作の正本は、DocsのCockpit仕様 §12.4〜§12.6 と §13。
 #pragma once
 
 #include <cstdint>
@@ -9,6 +9,7 @@
 
 #include "core/sealed.hpp"
 #include "input_monitor.hpp"
+#include "protocol/can_messages.hpp"
 #include "settings.hpp"
 
 namespace cockpit {
@@ -25,7 +26,7 @@ enum class AxisPhase : std::uint8_t {
     kFault,         // 異常が確定した。0
 };
 
-// 操舵制御タスクからCAN送信タスクへ渡す指令。CRCで検査するため、詰め物のバイトを作らない。
+// 操舵制御タスクからCANのタスクへ渡す指令。CRCで検査するため、詰め物のバイトを作らない。
 struct StickCommand {
     TimeUs made_at;
     std::int16_t stick[kAxisCount];  // -10000〜+10000
@@ -65,20 +66,13 @@ class Steering {
     TimeUs last_step_at_ = 0;
 };
 
-// 0x020で送る値。ペイロードの形は未凍結なので、ここでは決めない。
-struct StickFrame {
-    std::int16_t stick[kAxisCount];
-    bool valid[kAxisCount];
-    std::uint16_t sequence;
-};
-
 class StickSender {
   public:
     // 送るものが無ければnulloptを返す。呼び出し側は、その周期の0x020を送らない。
-    [[nodiscard]] std::optional<StickFrame> step(const core::Sealed<StickCommand>& latest,
-                                                 TimeUs now);
+    [[nodiscard]] std::optional<protocol::Stick> step(const core::Sealed<StickCommand>& latest,
+                                                      TimeUs now);
 
-    // trueなら、内蔵WDTへの報告とWDIの反転を止めて再起動させる（2026-12-31決定）。
+    // trueなら、再起動する（2026-12-31決定）。
     bool restart_required() const { return consecutive_corrupted_ >= kMaxCorruptedCommands; }
     std::uint32_t corrupted_count() const { return corrupted_count_; }
 
@@ -86,7 +80,7 @@ class StickSender {
     bool received_ = false;
     int consecutive_corrupted_ = 0;
     std::uint32_t corrupted_count_ = 0;
-    std::uint16_t sequence_ = 0;
+    protocol::Sequence sequence_ = 0;
 };
 
 }  // namespace cockpit

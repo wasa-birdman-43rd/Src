@@ -1,6 +1,6 @@
 // Cockpit操舵基板のファームウェア。
 //
-// 操縦桿を読んで操舵指令を決めるところまで動く。CANが未実装なので、指令はどこへも送らない。
+// 操縦桿とトリムのボタンを読み、操舵指令とトリムをCANでTailへ送る。実機では未確認。
 #include <atomic>
 #include <optional>
 
@@ -15,18 +15,22 @@
 #include "logic/settings.hpp"
 #include "logic/settings_edit.hpp"
 #include "logic/steering.hpp"
+#include "logic/trim.hpp"
+#include "platform/can_bus.hpp"
 #include "platform/latest.hpp"
 #include "platform/request_box.hpp"
 #include "platform/settings_commit.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
 #include "platform/usb_service.hpp"
+#include "protocol/can_messages.hpp"
 
 namespace {
 
 constexpr char kTag[] = "cockpit";
 
-platform::Task input_control, steering_control, monitor_control;
+platform::Task input_control, steering_control, can_control, monitor_control;
+platform::CanBus can;  // CANのタスクから使う。状態だけは、USBの応答でも読む
 
 settings::Owner owner;                                      // 起動時に読む
 std::optional<settings::Loaded<cockpit::Settings>> stored;  // app_mainのタスクだけが触る
@@ -49,8 +53,20 @@ struct SteeringStatus {
     std::int16_t stick[core::kAxisCount];
 };
 platform::Latest<SteeringStatus> latest_steering;
+platform::Latest<core::Sealed<cockpit::StickCommand>> latest_command;
 std::atomic<bool> settings_corrupted = false;
 std::atomic<bool> in_maintenance = false;
+
+constexpr core::TimeUs kTailOkUs = 500'000;  // 仮。0x245（10 Hz）がこの時間届かなければ、消灯する
+
+// CANのタスクが書く。
+struct LinkStatus {
+    bool tail_ok;                      // Tailから届いている
+    std::optional<std::int16_t> trim;  // 決まるまでは無い
+    bool trim_stuck;
+    std::uint32_t corrupted;  // 操舵指令が壊れていて、送らなかった回数
+};
+platform::Latest<LinkStatus> latest_link;
 
 // ADCから1回分を読み、入力を検査する。異常が続けば、ADCを初期化し直す。
 void read_stick(cockpit::AdcSpi& spi, cockpit::Ads7038& adc, cockpit::InputMonitor& monitor,
@@ -97,6 +113,9 @@ void steering_task(void*) {
             settings_version = version;
         }
         const cockpit::StickCommand command = steering.step(latest_input.read(), now);
+        core::Sealed<cockpit::StickCommand> sealed{};
+        sealed.seal(command);
+        latest_command.write(sealed);
         settings_corrupted = steering.settings_corrupted();
         SteeringStatus status{};
         for (int i = 0; i < core::kAxisCount; ++i) {
@@ -107,9 +126,48 @@ void steering_task(void*) {
     });
 }
 
-// 外部WDTの条件にするタスクを渡す。CAN送信とトリム入力も、作るときに加える。
+bool is_pressed(int gpio) { return gpio_get_level(static_cast<gpio_num_t>(gpio)) == 0; }
+
+// 5 msごとに、Tailからの知らせとボタンを読む。操縦桿の指令とトリムは、4回に1回ずつ（50 Hz）送る。
+void exchange(cockpit::Trim& trim, core::TimeUs now) {
+    static cockpit::StickSender sender;
+    static protocol::Sequence trim_sequence = 0;
+    static std::optional<core::TimeUs> heard_at;
+
+    if (const auto tail = can.take<protocol::TailTrim>()) {
+        const protocol::TailTrim& held = tail->message;
+        heard_at = tail->at;
+        // 結果は見ない。採用するのは、起動してから最初の1回だけ。
+        (void)trim.on_readback(held.trim[core::kElevator], held.received || held.launch);
+    }
+    const auto value =
+        trim.step(is_pressed(board::pin::kTrimUp), is_pressed(board::pin::kTrimDown), now);
+
+    can.recover_if_stuck(now);
+    const std::uint32_t turn = can_control.count() % 4;
+    if (turn == 0) {
+        const auto stick = sender.step(latest_command.read(), now);
+        if (sender.restart_required()) esp_system_abort("steering command corrupted");
+        if (stick) can.send(*stick);
+    } else if (turn == 2 && value) {
+        can.send(protocol::Trim{{0, *value}, trim_sequence++});
+    }
+    latest_link.write({heard_at && now - *heard_at < kTailOkUs, value,
+                       trim.up_stuck() || trim.down_stuck(), sender.corrupted_count()});
+}
+
+void can_task(void*) {
+    board::listen(board::pin::kTrimUp);
+    board::listen(board::pin::kTrimDown);
+    can.begin();
+    static cockpit::Trim trim;
+    trim.begin(active_settings.read().trim, esp_timer_get_time());
+    can_control.run_periodic(5, [](core::TimeUs now) { exchange(trim, now); });
+}
+
+// 外部WDTの条件にするタスクを渡す。
 void monitor_task(void*) {
-    platform::run_monitor(monitor_control, input_control, steering_control);
+    platform::run_monitor(monitor_control, input_control, steering_control, can_control);
 }
 
 // 設定を読み、操舵のタスクへ渡す。読めなければ0で埋めた設定（未校正）を渡す。
@@ -134,8 +192,9 @@ void add_status(usb::Reply& reply) {
     const auto phase = [&](int axis) {
         return kPhaseNames[static_cast<int>(steering.phase[axis])];
     };
-    reply.add("watchdog",
-              input_control.watched() && steering_control.watched() && monitor_control.watched());
+    const LinkStatus link = latest_link.read();
+    reply.add("watchdog", input_control.watched() && steering_control.watched() &&
+                              can_control.watched() && monitor_control.watched());
     reply.add("settings", settings_state());
     reply.add("maintenance", in_maintenance);
     reply.add("rudder_state", phase(core::kRudder));
@@ -144,10 +203,21 @@ void add_status(usb::Reply& reply) {
     reply.add("elevator_fault", kFaultNames[static_cast<int>(elevator.fault)]);
     reply.add("rudder_command", steering.stick[core::kRudder]);
     reply.add("elevator_command", steering.stick[core::kElevator]);
+    if (link.trim) {
+        reply.add("trim", *link.trim);
+    } else {
+        reply.add("trim", "none");
+    }
+    reply.add("trim_stuck", link.trim_stuck);
+    reply.add("command_corrupted", link.corrupted);
+    reply.add("tail_ok", link.tail_ok);
+    can.add_status(reply);
     reply.add("input_count", input_control.count());
     reply.add("steering_count", steering_control.count());
+    reply.add("can_count", can_control.count());
     reply.add("input_stack_free", input_control.stack_free());
     reply.add("steering_stack_free", steering_control.stack_free());
+    reply.add("can_stack_free", can_control.stack_free());
     reply.add("monitor_stack_free", monitor_control.stack_free());
 }
 
@@ -222,6 +292,7 @@ extern "C" void app_main() {
     const bool watchdog_ok = platform::start_task_watchdog();
     input_control.start("input", input_task, 22);
     steering_control.start("steering", steering_task, 20);
+    can_control.start("can", can_task, 19);
     monitor_control.start("monitor", monitor_task, platform::kMonitorPriority);
 
     // ここから先は、遅れても操舵を妨げない。
@@ -232,13 +303,15 @@ extern "C" void app_main() {
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
     board::drive(board::pin::kLedError, false);
-    gpio_set_direction(static_cast<gpio_num_t>(board::pin::kPowerMuxSt), GPIO_MODE_INPUT);
+    board::drive(board::pin::kLedTailOk, false);
+    board::listen(board::pin::kPowerMuxSt);
     for (unsigned i = 0;; ++i) {
         // RAM上の設定が壊れたら、保存したものを読み直す（2026-12-31決定）。
         // 例外（R3）：NVSがメモリを確保する。この間、操舵は0のままにする。
         if (settings_corrupted) load_settings();
         gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
         gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), error_led());
+        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedTailOk), latest_link.read().tail_ok);
         usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

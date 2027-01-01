@@ -2,7 +2,7 @@
 
 操舵基板（Cockpit・Tail）と計測基板のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：操縦桿では、舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。Cockpitは操縦桿を1 msごとに読み、操舵の指令を計算します。CANが未実装なので、指令はまだTailへ届きません。Tailはサーボと通信し、舵の位置を読みます。PCからUSBで、基板の種類、版、状態を読み、設定を読み書きできます。Cockpitでは操縦桿の校正、Tailでは舵を1台ずつ動かすこともできます。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
+> **現在の状態（2027-01-01）**：操縦桿とトリムのボタンから舵までの処理が、全部つながりました。Cockpitは操縦桿を1 msごとに読み、操舵の指令とトリムをCANで50 Hzで送ります。Tailはそれを受けて、サーボを動かします。通信が途絶えると、舵はトリムの位置へ戻ります。操舵に必要なタスクが止まったら再起動するように、内蔵と外部のウォッチドッグで見張ります。PCからUSBで、状態と設定を読み書きし、操縦桿の校正と、舵を1台ずつ動かすこともできます。**確かめたのはPC上の試験とエミュレーターだけで、実機では何も確認していません。** エミュレーターにはCANの模型が無いので、CANの通信そのものも未確認です。計測基板の状態は[下の節](#計測基板)にあります。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -15,10 +15,11 @@
 | `firmware/measurement/` | 計測基板のPlatformIOプロジェクト |
 | `firmware/common/board/pins.hpp` | 全基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
-| `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
+| `firmware/common/protocol/can_messages.hpp` | 操舵CANのID、8バイトへ詰める処理と取り出す処理 |
 | `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（破損を見つける） |
 | `firmware/common/board/external_watchdog.hpp` | 外部ウォッチドッグへの信号。操舵に必要なタスクが進んだときだけ反転する |
 | `firmware/common/platform/tasks.hpp` | 操舵に必要なタスクを一定の周期で動かし、内蔵ウォッチドッグで見張る |
+| `firmware/common/platform/can_bus.hpp` | CANの送受信。受けたものはIDごとに最新の1つだけを持ち、送るものはためない |
 | `firmware/common/platform/latest.hpp`、`firmware/common/platform/request_box.hpp` | タスクの間で渡す最新値と、USBから操舵のタスクへ渡す要求 |
 | `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存と、USBで読み書きする項目の表。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
 | `firmware/common/protocol/usb_line.hpp`、`firmware/common/platform/usb_service.hpp` | PCからUSBで届いた要求に答える |
@@ -72,7 +73,7 @@ python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に�
 python tools/board_usb.py COM5 status
 ```
 
-`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。Cockpitでは、操縦桿の指令（10000が100 %）と、入力の異常の種類を読めます。電圧と電流は未実装なので、まだ出ません。
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。CANがつながっていれば、`can` が `active`、Cockpitの `tail_ok` が `1` になります（基板のTAIL_OKのLEDも点きます）。Cockpitでは、操縦桿の指令（10000が100 %）と、入力の異常の種類を読めます。電圧と電流は未実装なので、まだ出ません。
 
 ### 舵を1台ずつ動かす（整備モード）
 
@@ -108,7 +109,7 @@ python tools/board_usb.py COM5 write tail.txt    # ファイルの設定を書�
 
 1. `get` で控えを作り、ファイルの値を直します。設定を保存していない基板では、Tailは全部0、Cockpitは校正の値だけが0になります。舵の位置は、上の整備モードで調べられます。操縦桿の校正の値もファイルに入りますが、控えを同じ基板へ戻すためのものなので、手で直さず、`cal` で取り込んでください。`cal` の後は、`get` で控えを作り直してください。前の控えを書くと、校正も前の値に戻ります。
 2. `write` は、今の設定との違いを表示し、`y` と答えると書き込みます。範囲外の値があれば、何も保存しません。
-3. 基板が再起動し、読み直した値がファイルと一致したかを表示します。操縦桿で舵が動くようになったら（今は未実装）、舵面の向きも目で確かめてください。
+3. 基板が再起動し、読み直した値がファイルと一致したかを表示します。CANでCockpitとつなぎ、操縦桿で舵を動かして、舵面の向きも目で確かめてください。
 
 控えは、作った基板にだけ書き込めます。同じ名前のファイルには上書きしません。項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。
 
@@ -156,7 +157,7 @@ GitHub Actionsが次を実行します。
 
 | 項目 | 現在の扱い | 決める場所 |
 | --- | --- | --- |
-| CAN ID、バイト順、ペイロード | 定義していない。`protocol::kFrozen` が `false` の間は送受信を組み込まない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
+| 操舵の3本（0x020、0x021、0x245）のほかの、CAN IDとペイロード | 定義していない。状態、電流、時刻同期は送らない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
 | 飛行用ビルドの設定（ログ停止など） | 未作成 | [Cockpit仕様 §12.6](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#126-診断記録microsd) |
 
 ## 変更するとき

@@ -44,7 +44,7 @@ struct Bench {
             now += kPeriod;
             if (commanded) {
                 (void)steering.on_stick({{10000, 10000}, {true, true}, ++sequence}, now);
-                (void)steering.on_trim({{0, 0}});
+                (void)steering.on_trim({{0, 0}, 0});
             }
             const Output output = steering.step(now);
             for (int i = 0; i < kAxisCount; ++i) {

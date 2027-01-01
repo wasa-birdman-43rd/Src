@@ -760,7 +760,7 @@ void test_sender() {
     int sent = 0;
     bool in_order = true;
     std::uint16_t expected = 0;
-    cockpit.each_send = [&](const std::optional<StickFrame>& frame) {
+    cockpit.each_send = [&](const std::optional<protocol::Stick>& frame) {
         if (!frame) return;
         ++sent;
         in_order &= frame->sequence == expected++;

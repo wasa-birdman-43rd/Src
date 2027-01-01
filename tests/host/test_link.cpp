@@ -1,6 +1,6 @@
 // CockpitとTailの判断の処理をつなぎ、片方と両方の再起動、通信の途絶、操縦桿の故障を確かめる。
 //
-// 間のCANは、値をそのまま渡す模型で代用する。IDとペイロードは未凍結なので含まない。
+// 間のCANは模型で代用する。フレームの中身は、実機と同じ処理で8バイトへ詰め、取り出す。
 #include <cstdlib>
 #include <deque>
 #include <memory>
@@ -26,6 +26,7 @@ struct Aircraft {
     std::unique_ptr<rig::Cockpit> cockpit;
     cockpit::Trim trim;
     std::optional<std::int16_t> trim_value;
+    protocol::Sequence trim_sequence = 0;
     bool up = false, down = false;
 
     core::Sealed<tail::RetainedState> retained{};
@@ -47,25 +48,29 @@ struct Aircraft {
     };
     std::deque<Frame> wire;
 
-    void send(std::function<void()> deliver) {
-        if (!lost()) wire.push_back({now + delay_ms * 1000, std::move(deliver)});
+    // 届いたら、取り出した中身を渡す。
+    template <typename Message, typename Deliver>
+    void send(const Message& message, Deliver deliver) {
+        if (lost()) return;
+        wire.push_back({now + delay_ms * 1000, [payload = protocol::pack(message), deliver] {
+                            if (const auto got = protocol::unpack<Message>(payload)) deliver(*got);
+                        }});
     }
 
     void start_cockpit() {
         cockpit = std::make_unique<rig::Cockpit>(rig::make_settings(), cockpit_warm, now);
         for (int i = 0; i < kAxisCount; ++i) cockpit->stick[i] = Joystick(position[i]);
-        cockpit->each_send = [this](const std::optional<cockpit::StickFrame>& f) {
-            if (f) {
-                send([this, f = *f] {
-                    if (!tail) return;
-                    (void)tail->on_stick(
-                        {{f.stick[0], f.stick[1]}, {f.valid[0], f.valid[1]}, f.sequence}, now);
+        cockpit->each_send = [this](const std::optional<protocol::Stick>& stick) {
+            if (stick) {
+                send(*stick, [this](const protocol::Stick& got) {
+                    if (tail) (void)tail->on_stick(got, now);
                 });
             }
             if (trim_value) {
-                send([this, t = *trim_value] {
-                    if (tail) (void)tail->on_trim({{0, t}});
-                });
+                send(protocol::Trim{{0, *trim_value}, ++trim_sequence},
+                     [this](const protocol::Trim& got) {
+                         if (tail) (void)tail->on_trim(got);
+                     });
             }
         };
         trim.begin(cockpit::kDefaultTrim, now);
@@ -100,11 +105,9 @@ struct Aircraft {
             if (ms % 5 == 0) trim_value = trim.step(up, down, now);
         }
         if (tail && ms % 100 == 0) {  // Tailが持っているトリムを、10 Hzで知らせる
-            const bool valid = tail->trim_source() == tail::TrimSource::kReceived;
-            const std::int16_t value =
-                valid ? tail->trim(kElevator) : kTailSettings.axis[kElevator].launch_trim;
-            send([this, value] {
-                if (cockpit) (void)trim.on_readback(value, true);
+            send(tail->trim_report(), [this](const protocol::TailTrim& got) {
+                if (cockpit)
+                    (void)trim.on_readback(got.trim[kElevator], got.received || got.launch);
             });
         }
         while (!wire.empty() && wire.front().at <= now) {
@@ -191,9 +194,10 @@ void test_restarts() {
                     if (who & 1) a.stop_cockpit(outage, warm);
                     if (who & 2) a.stop_tail(outage, warm);
                     a.run(outage + 3000);
-                    gentle &= a.gentle();      // この後は操縦桿を速く動かすので、数えない
+                    gentle &= a.gentle();  // この後は操縦桿を速く動かすので、数えない
+                    // Tailの電源が切れたときだけ、変えた分が消える。
+                    const int trim = who == 3 && !warm ? 1000 : 4000;
                     if ((who & 1) && !warm) {  // 中立に戻すまでは、トリムの位置で待つ
-                        const int trim = who == 3 ? 1000 : 4000;
                         arrived &= a.at(7500, elevator_at(trim, 0));
                         a.move(kRudder, 0.5);
                         a.move(kElevator, 0.5);
@@ -202,7 +206,7 @@ void test_restarts() {
                         a.move(kElevator, 0);
                         a.run(1500);
                     }
-                    trim_kept &= a.trim_value == (who == 3 ? 1000 : 4000);
+                    trim_kept &= a.trim_value == trim;
                     arrived &= a.at(8500, elevator_at(*a.trim_value, 320));
                     inside &= !a.outside;
                     ++cases;
@@ -212,7 +216,7 @@ void test_restarts() {
     }
     std::printf("     %d通り\n", cases);
     check(gentle, "どちらが再起動しても、舵が制限より速く動かない");
-    check(trim_kept, "片方の再起動ではトリムを保ち、両方なら発進時のトリムに戻る");
+    check(trim_kept, "再起動してもトリムを保ち、両方の電源が切れたときだけ、発進時のトリムに戻る");
     check(arrived, "再起動の後、操縦桿のとおりに戻る");
     check(inside, "上下限を外れない");
 }
@@ -233,8 +237,8 @@ void test_staggered_restarts() {
                     a.run(outage + 3000);
                     gentle &= a.gentle();
                     largest = std::max(largest, a.largest_step[kElevator]);
-                    arrived &= warm ? a.at(8500, elevator_at(1000, 320))
-                                    : a.at(7500, elevator_at(1000, 0));
+                    arrived &= warm ? a.at(8500, elevator_at(4000, 320))
+                                    : a.at(7500, elevator_at(4000, 0));
                     ++cases;
                 }
             }
@@ -242,7 +246,7 @@ void test_staggered_restarts() {
     }
     std::printf("     %d通り。エレベーターは10 msで最大%d目盛り\n", cases, largest);
     check(gentle, "別々の時間だけ止まっても、舵が制限より速く動かない");
-    check(arrived, "別々の時間だけ止まっても、発進時のトリムの位置に着く");
+    check(arrived, "別々の時間だけ止まっても、Tailに残したトリムから続く");
 }
 
 void test_warm_restart_time() {

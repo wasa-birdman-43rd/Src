@@ -14,8 +14,6 @@ inline constexpr int kRudder = 0;
 inline constexpr int kElevator = 1;
 inline constexpr int kAxisCount = 2;
 
-inline constexpr bool is_normalized(int value) {
-    return value >= protocol::kCommandMin && value <= protocol::kCommandMax;
-}
+using protocol::is_normalized;
 
 }  // namespace core

@@ -33,10 +33,7 @@ class ExternalWatchdog {
             return;
         }
         // 最初に必ずエッジを作るため、今のレベルを読んで、その反対を出す。
-        gpio_config_t config = {};
-        config.pin_bit_mask = std::uint64_t{1} << kPin;
-        config.mode = GPIO_MODE_INPUT;
-        ESP_ERROR_CHECK(gpio_config(&config));
+        listen(kPin);
         level_ = gpio_get_level(kPin) == 0;
         drive(kPin, level_);
         started_ = true;

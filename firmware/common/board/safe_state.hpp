@@ -29,6 +29,14 @@ inline void release(int gpio) {
     ESP_ERROR_CHECK(gpio_config(&config));
 }
 
+// プルを使わない入力にする。
+inline void listen(int gpio) {
+    gpio_config_t config = {};
+    config.pin_bit_mask = std::uint64_t{1} << gpio;
+    config.mode = GPIO_MODE_INPUT;
+    ESP_ERROR_CHECK(gpio_config(&config));
+}
+
 inline void enter_safe_state() {
     drive(pin::kCanStb, true);  // CANトランシーバをスタンバイにする
     release(pin::kWdi);         // Hi-Zの間、TPS3823のウォッチドッグは止まる

@@ -56,8 +56,7 @@ void Steering::save_retained() {
     // 読んだだけで、まだ送っていない位置は残さない。次の起動までに、手や風で動くことがある。
     state.position_valid = axes_[kRudder].sent && axes_[kElevator].sent;
     // 推定したトリムは残さない。もう一度再起動したら、推定し直す。
-    state.trim_valid =
-        trim_source_ == TrimSource::kReceived || trim_source_ == TrimSource::kRetained;
+    state.trim_valid = has_received_trim();
     for (int i = 0; i < kAxisCount; ++i) {
         state.position[i] = static_cast<std::int16_t>(std::lround(axes_[i].position.value_or(0)));
         state.trim[i] = trim_[i];
@@ -81,7 +80,7 @@ void Steering::on_servo_reply(int index, std::optional<int> position) {
     if (axis.phase == AxisPhase::kReturning) axis.phase = AxisPhase::kAtTrim;
 }
 
-bool Steering::on_stick(const StickCommand& command, TimeUs received_at) {
+bool Steering::on_stick(const protocol::Stick& command, TimeUs received_at) {
     for (std::int16_t stick : command.stick) {
         if (!is_normalized(stick)) return false;
     }
@@ -92,7 +91,7 @@ bool Steering::on_stick(const StickCommand& command, TimeUs received_at) {
     return true;
 }
 
-bool Steering::on_trim(const TrimCommand& command) {
+bool Steering::on_trim(const protocol::Trim& command) {
     for (std::int16_t trim : command.trim) {
         if (!is_normalized(trim)) return false;
     }
@@ -105,7 +104,20 @@ bool Steering::on_trim(const TrimCommand& command) {
     }
     std::copy(std::begin(command.trim), std::end(command.trim), trim_);
     trim_source_ = TrimSource::kReceived;
+    trim_sequence_ = command.sequence;
     return true;
+}
+
+protocol::TailTrim Steering::trim_report() const {
+    if (has_received_trim()) {
+        return {{trim_[kRudder], trim_[kElevator]}, true, false, trim_sequence_};
+    }
+    Settings settings{};
+    if (inhibited_ || !settings_.open(settings)) return {};
+    return {{settings.axis[kRudder].launch_trim, settings.axis[kElevator].launch_trim},
+            false,
+            true,
+            trim_sequence_};
 }
 
 void Steering::estimate_trim_if_needed(const Settings& settings, bool fresh, TimeUs now) {

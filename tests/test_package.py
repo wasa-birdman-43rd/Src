@@ -68,7 +68,12 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(
             (manifest["board"], manifest["commit"], manifest["release"]), ("tail", COMMIT, "v0.1.0")
         )
-        self.assertEqual(manifest["settings_version"], package.read_settings_version("tail"))
+        for key, path, name in (
+            ("settings_version", "tail/src/logic/settings.hpp", "kSettingsVersion"),
+            ("protocol_version", "common/protocol/can_messages.hpp", "kVersion"),
+        ):
+            self.assertEqual(manifest[key], package.read_version(path, name))
+            self.assertGreater(manifest[key], 0)
 
     def test_rejects(self):
         cases = {

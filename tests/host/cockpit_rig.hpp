@@ -60,7 +60,7 @@ struct Cockpit {
     std::function<void(AdcCycle&)> disturb;  // ADCから届いた値を書き換える
     std::function<void()> each_ms;           // 1 msごとに、操縦桿を動かすなど
     std::function<void()> each_command;      // 操舵制御の周期ごと
-    std::function<void(const std::optional<StickFrame>&)> each_send;  // CAN送信の周期ごと
+    std::function<void(const std::optional<protocol::Stick>&)> each_send;  // CAN送信の周期ごと
 
     explicit Cockpit(const Settings& settings = make_settings(), bool warm = false,
                      TimeUs start = 0)

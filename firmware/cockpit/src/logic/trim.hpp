@@ -1,6 +1,6 @@
 // エレベーターのトリム。ボタン2個から値を決め、再起動の後はTailの値から続ける。
 //
-// ESP-IDFとFreeRTOSに依存しない。トリム入力タスク（5 ms）だけから呼ぶ。
+// ESP-IDFとFreeRTOSに依存しない。CANのタスク（5 ms）だけから呼ぶ。
 // 動作の正本は、DocsのCockpit仕様 §8.12 と §13。
 #pragma once
 
