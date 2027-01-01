@@ -4,6 +4,7 @@
 // 同じタスクから呼ぶ。設計と、ドライバの性質の正本は、Docsの firmware_design.md §5.3。
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -115,17 +116,11 @@ class CanBus {
     const char* state() const {
         twai_node_status_t status = {};
         if (!ready_ || twai_node_get_info(node_, &status, nullptr) != ESP_OK) return "failed";
-        switch (status.state) {
-            case TWAI_ERROR_ACTIVE:
-                return "active";
-            case TWAI_ERROR_WARNING:
-                return "warning";
-            case TWAI_ERROR_PASSIVE:
-                return "passive";
-            case TWAI_ERROR_BUS_OFF:
-                return "bus_off";
-        }
-        return "failed";
+        if (status.state == TWAI_ERROR_BUS_OFF) return "bus_off";
+        // ドライバの状態は、誤りが減ってもwarningのまま戻らないことがあるので、数から決める。
+        const auto errors = std::max(status.tx_error_count, status.rx_error_count);
+        if (errors < 96) return "active";
+        return errors < 128 ? "warning" : "passive";
     }
 
     // 受けるID。自分が送るIDは届かないので、両方の基板で同じ表を使う。

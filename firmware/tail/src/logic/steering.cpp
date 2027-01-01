@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
+#include <cstdlib>
 
 namespace tail {
 namespace {
@@ -95,20 +95,21 @@ bool Steering::on_trim(const protocol::Trim& command) {
     for (std::int16_t trim : command.trim) {
         if (!is_normalized(trim)) return false;
     }
-    if (trim_source_ != TrimSource::kReceived) {
-        // 推定した値や残した値から切り替わるときは、舵を急に動かさない。
+    for (int i = 0; i < kAxisCount; ++i) {
+        // 途絶の間に変わった値や、推定した値と違う値が届いたときは、舵を急に動かさない。
         // 指令が無ければ、次の周期に、新しいトリムへ戻し直す。
-        for (Axis& axis : axes_) {
-            if (axis.phase != AxisPhase::kWaiting) axis.phase = AxisPhase::kCatchUp;
-        }
+        const bool jumped = std::abs(command.trim[i] - trim_[i]) > kTrimJump;
+        if (jumped && axes_[i].phase != AxisPhase::kWaiting) axes_[i].phase = AxisPhase::kCatchUp;
+        trim_[i] = command.trim[i];
     }
-    std::copy(std::begin(command.trim), std::end(command.trim), trim_);
     trim_source_ = TrimSource::kReceived;
     trim_sequence_ = command.sequence;
     return true;
 }
 
 protocol::TailTrim Steering::trim_report() const {
+    // 整備モードで設定を書き換えているときは、古い発進時の値をCockpitに採用させない。
+    if (holding_) return {};
     if (has_received_trim()) {
         return {{trim_[kRudder], trim_[kElevator]}, true, false, trim_sequence_};
     }

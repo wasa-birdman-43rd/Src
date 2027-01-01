@@ -19,8 +19,10 @@ inline constexpr TimeUs kReturnUs = TimeUs{protocol::kReturnToTrimMs} * 1000;
 inline constexpr TimeUs kCatchUpFullTravelUs = 300'000;  // 仮。中立から遠い方の端まで動く時間
 inline constexpr TimeUs kTrimWaitUs = 300'000;           // 仮。トリムを待ってから推定するまで
 inline constexpr TimeUs kMaxStepUs = 20'000;  // 仮。周期が遅れても、1回に進める時間の上限
-inline constexpr int kServoFaultCount = 5;    // 仮。続けて返信が無ければ、サーボの異常とみなす回数
-inline constexpr int kJogPerSecond = 500;     // 仮。整備で動かす速さ [目盛り/s]。約17度/s
+// 仮。届いたトリムがこれを超えて変わったら、舵の速さを制限する。長押しでは、1回に50ずつ変わる。
+inline constexpr int kTrimJump = 300;
+inline constexpr int kServoFaultCount = 5;  // 仮。続けて返信が無ければ、サーボの異常とみなす回数
+inline constexpr int kJogPerSecond = 500;   // 仮。整備で動かす速さ [目盛り/s]。約17度/s
 inline constexpr int kTrimEstimateLimit = 100;  // 推定を発進時のトリムから離してよい量 [目盛り]
 
 // 再起動で消えないRAMに置く値。
@@ -66,7 +68,7 @@ class Steering {
     [[nodiscard]] bool on_trim(const protocol::Trim& command);
 
     // 0x245で知らせるトリム。受けた値（再起動の前に受けて残した値も含む）が無ければ、
-    // 発進時の値を返す。推定した値は知らせない。
+    // 発進時の値を返す。推定した値は知らせない。整備モードの間は、使えない印を付ける。
     protocol::TailTrim trim_report() const;
 
     // 整備モードに入る。以後は指令を使わず、今の位置を保つ。通常へ戻すには再起動する。

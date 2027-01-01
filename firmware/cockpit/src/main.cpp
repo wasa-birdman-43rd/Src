@@ -135,10 +135,8 @@ void exchange(cockpit::Trim& trim, core::TimeUs now) {
     static std::optional<core::TimeUs> heard_at;
 
     if (const auto tail = can.take<protocol::TailTrim>()) {
-        const protocol::TailTrim& held = tail->message;
         heard_at = tail->at;
-        // 結果は見ない。採用するのは、起動してから最初の1回だけ。
-        (void)trim.on_readback(held.trim[core::kElevator], held.received || held.launch);
+        trim.on_readback(tail->message);
     }
     const auto value =
         trim.step(is_pressed(board::pin::kTrimUp), is_pressed(board::pin::kTrimDown), now);

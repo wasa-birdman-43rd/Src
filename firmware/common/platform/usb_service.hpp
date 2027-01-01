@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "protocol/can_messages.hpp"
 #include "protocol/usb_line.hpp"
 #include "settings/store.hpp"
 
@@ -74,6 +75,7 @@ class UsbService {
         reply.add("version", esp_app_get_description()->version);
         reply.add("usb_version", usb::kVersion);
         reply.add("settings_version", owner_.version);
+        reply.add("protocol_version", protocol::kVersion);
     }
 
     static const char* board_name(settings::Board board) {

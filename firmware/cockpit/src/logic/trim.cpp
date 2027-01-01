@@ -43,14 +43,14 @@ void Trim::begin(const TrimSettings& settings, TimeUs now) {
     last_step_at_ = now;
 }
 
-bool Trim::on_readback(int trim, bool usable) {
-    if (adopted_ || !usable || !core::is_normalized(trim)) return false;
+void Trim::on_readback(const protocol::TailTrim& held) {
+    const std::int16_t trim = held.trim[kElevator];
+    if (adopted_ || !(held.received || held.launch) || !core::is_normalized(trim)) return;
     adopted_ = true;
-    value_ = static_cast<float>(trim);
+    value_ = trim;
     // 値が決まる前から押していたボタンは、押し直すまで使わない。
     up_.ignore_until_released();
     down_.ignore_until_released();
-    return true;
 }
 
 std::optional<std::int16_t> Trim::step(bool up_pressed, bool down_pressed, TimeUs now) {

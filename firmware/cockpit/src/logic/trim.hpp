@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "core/sealed.hpp"
+#include "protocol/can_messages.hpp"
 #include "settings.hpp"
 
 namespace cockpit {
@@ -52,9 +53,8 @@ class Trim {
   public:
     void begin(const TrimSettings& settings, TimeUs now);
 
-    // Tailが持っているトリムを受けた。起動してから最初の1回だけ採用する。
-    // usableは、Tailが「トリム有効」か「発進時のトリム」を示しているときだけtrueにする。
-    [[nodiscard]] bool on_readback(int trim, bool usable);
+    // Tailが持っているトリムを受けた。使える値なら、起動してから最初の1回だけ採用する。
+    void on_readback(const protocol::TailTrim& held);
 
     // 送るトリムを返す。Tailの値を採用するまではnulloptで、0x021を送らない。
     [[nodiscard]] std::optional<std::int16_t> step(bool up_pressed, bool down_pressed, TimeUs now);

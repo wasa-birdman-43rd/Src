@@ -161,6 +161,18 @@ void add_status(usb::Reply& reply) {
     reply.add("monitor_stack_free", monitor_control.stack_free());
 }
 
+// 設定かサーボに異常があるか、舵が指令に従っていなければ点ける。途絶と整備モードも含む。
+bool error_led() {
+    const SteeringStatus steering = latest_steering.read();
+    bool error = !stored || stored->only_copy;
+    for (int i = 0; i < core::kAxisCount; ++i) {
+        const tail::AxisPhase phase = steering.phase[i];
+        error |= phase != tail::AxisPhase::kNormal && phase != tail::AxisPhase::kCatchUp;
+        error |= servo_state[i].fault;
+    }
+    return error || in_maintenance;
+}
+
 }  // namespace
 
 // 操舵に必要なものを先に始める。順序の正本は、Docsの firmware_design.md §8。
@@ -184,12 +196,9 @@ extern "C" void app_main() {
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
     board::drive(board::pin::kLedError, false);
-    const bool settings_ok = stored && !stored->only_copy && tail::is_valid(stored->value);
     for (unsigned i = 0;; ++i) {
         gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        gpio_set_level(
-            static_cast<gpio_num_t>(board::pin::kLedError),
-            !settings_ok || servo_state[core::kRudder].fault || servo_state[core::kElevator].fault);
+        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), error_led());
         usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

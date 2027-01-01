@@ -600,6 +600,48 @@ void test_trim_report() {
     unset.run(cockpit, 100'000);
     check(none && is(unset.steering.trim_report(), 4000, true, false),
           "設定が使えなければ、受けるまでは使えないと知らせる");
+
+    const bool held = cold.steering.hold(world.now + 1'000'000);
+    check(held && is(cold.steering.trim_report(), 0, false, false),
+          "整備モードの間は、発進時のトリムを知らせない");
+}
+
+// 途絶の間にトリムが大きく変わり、戻った後も、しばらく操縦桿の指令だけが届く。
+void test_trim_jump() {
+    bool gentle = true, arrived = true;
+    for (TimeUs late = 0; late <= 1'000'000; late += 20'000) {
+        for (int mode = 0; mode < 4; ++mode) {
+            const bool restarted = mode & 1, valid = mode & 2;
+            World world;
+            Cockpit cockpit;
+            cockpit.trim.trim[kElevator] = -6000;
+            Tail before(world, false);
+            before.run(cockpit, 1'000'000);
+            Tail after(world, true);
+            Tail& tail = restarted ? after : before;
+            cockpit.alive = false;
+            tail.run(cockpit, 400'000);
+            cockpit.alive = true;
+            cockpit.trim_alive = false;
+            cockpit.trim.trim[kElevator] = 6000;
+            cockpit.stick.valid[kElevator] = valid;
+            tail.run(cockpit, late);
+            cockpit.trim_alive = true;
+            tail.run(cockpit, 1'500'000);
+            gentle &= tail.moved_gently();
+            arrived &= at(world, 7500, 7220);
+        }
+    }
+    check(gentle && arrived, "トリムが大きく変わって届いても、速さを制限して動かす");
+
+    World world;
+    Cockpit cockpit;
+    Tail tail(world, false);
+    tail.run(cockpit, 1'000'000);
+    cockpit.trim.trim[kElevator] += kTrimJump;
+    tail.run(cockpit, 20'000);
+    check(tail.both(AxisPhase::kNormal) && at(world, 7500, 7961),
+          "トリムのボタンで変わる量なら、制限しない");
 }
 
 // 再起動の時刻、長さ、通信の状態を変えて、舵が制限より速く動かないことを確かめる。
@@ -672,6 +714,7 @@ int main() {
     test_servo_reply();
     test_trim_estimate();
     test_trim_report();
+    test_trim_jump();
     test_restart_sweep();
     test_late_step();
     return failures == 0 ? 0 : 1;

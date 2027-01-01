@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <deque>
 #include <memory>
+#include <random>
 
 #include "../../firmware/tail/src/logic/steering.hpp"
 #include "check.hpp"
@@ -66,15 +67,10 @@ struct Aircraft {
                     if (tail) (void)tail->on_stick(got, now);
                 });
             }
-            if (trim_value) {
-                send(protocol::Trim{{0, *trim_value}, ++trim_sequence},
-                     [this](const protocol::Trim& got) {
-                         if (tail) (void)tail->on_trim(got);
-                     });
-            }
         };
         trim.begin(cockpit::kDefaultTrim, now);
         trim_value.reset();
+        trim_sequence = 0;
     }
     void start_tail() {
         tail = std::make_unique<tail::Steering>(retained);
@@ -103,11 +99,16 @@ struct Aircraft {
             cockpit->now = now - 1000;
             cockpit->tick();
             if (ms % 5 == 0) trim_value = trim.step(up, down, now);
+            if (ms % 20 == 10 && trim_value) {  // 0x020とは10 msずらして送る
+                send(protocol::Trim{{0, *trim_value}, trim_sequence++},
+                     [this](const protocol::Trim& got) {
+                         if (tail) (void)tail->on_trim(got);
+                     });
+            }
         }
         if (tail && ms % 100 == 0) {  // Tailが持っているトリムを、10 Hzで知らせる
             send(tail->trim_report(), [this](const protocol::TailTrim& got) {
-                if (cockpit)
-                    (void)trim.on_readback(got.trim[kElevator], got.received || got.launch);
+                if (cockpit) trim.on_readback(got);
             });
         }
         while (!wire.empty() && wire.front().at <= now) {
@@ -310,6 +311,52 @@ void test_stick_fault() {
     check(gentle, "そのとき、0.7 sかけて滑らかに戻る");
 }
 
+// 再起動と通信の途絶を、でたらめな時刻に重ねる。その間、操縦桿は倒したまま動かさない。
+void test_random_events() {
+    constexpr unsigned kCases = 50;
+    bool gentle = true, agreed = true, arrived = true, inside = true;
+    for (unsigned seed = 1; seed <= kCases; ++seed) {
+        std::minstd_rand random(seed);
+        const auto pick = [&](int n) { return static_cast<int>(random() % n); };
+        Aircraft a = cruise(pick(30));
+        a.delay_ms = pick(20);
+        int loss = 0;  // 10フレームのうち、届かない数
+        a.lost = [&] { return pick(10) < loss; };
+        for (int i = 0; i < 12; ++i) {
+            const int event = pick(5);
+            if (event == 0 && a.cockpit) a.stop_cockpit(pick(1500), pick(2));
+            if (event == 1 && a.tail) a.stop_tail(pick(1500), pick(2));
+            if (event == 2) loss = 10;
+            if (event == 3) loss = pick(8);
+            if (event == 4) {  // 途絶している間に、トリムを変える
+                loss = 10;
+                (pick(2) ? a.up : a.down) = true;
+            }
+            a.run(pick(900));
+            a.up = a.down = false;
+            if (pick(2)) loss = 0;
+        }
+        loss = 0;
+        a.run(3000);
+        gentle &= a.gentle();
+
+        a.move(kRudder, 0.5);
+        a.move(kElevator, 0.5);
+        a.run(1500);
+        const int trim = a.trim_value.value_or(INT16_MAX);
+        agreed &= trim == a.tail->trim(kElevator);
+        arrived &= a.at(7500, elevator_at(trim, 0));
+        a.move(kRudder, 0);
+        a.run(1000);
+        arrived &= a.at(6500, elevator_at(trim, 0));
+        inside &= !a.outside;
+    }
+    check(gentle, "再起動と途絶がどう重なっても、舵が制限より速く動かない");
+    check(agreed, "その後は、両方が同じトリムを持つ");
+    check(arrived, "その後、操縦桿を中立に戻せば、操縦桿のとおりに動く");
+    check(inside, "その間、上下限を外れない");
+}
+
 }  // namespace
 
 int main() {
@@ -319,5 +366,6 @@ int main() {
     test_warm_restart_time();
     test_bad_link();
     test_stick_fault();
+    test_random_events();
     return failures == 0 ? 0 : 1;
 }
