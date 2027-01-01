@@ -22,6 +22,7 @@ namespace fake {
 
 struct Pin {
     bool level = false;  // 出力レジスタの値
+    bool input = false;  // 外から見たレベル（入力のとき）
     bool configured = false;
     gpio_mode_t mode = GPIO_MODE_DISABLE;
     bool pulled = false;
@@ -42,6 +43,8 @@ inline esp_err_t gpio_set_level(gpio_num_t gpio, std::uint32_t level) {
     fake::pins[gpio].level = level != 0;
     return 0;
 }
+
+inline int gpio_get_level(gpio_num_t gpio) { return fake::pins[gpio].input; }
 
 inline esp_err_t gpio_config(const gpio_config_t* config) {
     for (int gpio = 0; gpio < 49; ++gpio) {
