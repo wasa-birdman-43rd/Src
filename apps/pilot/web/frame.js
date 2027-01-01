@@ -21,13 +21,13 @@
 //  1 u8  連番                               1 u8  連番
 //  2 u32 基板の時刻 [ms]                    2 u32 基板の時刻 [ms]
 //  6 u16 有効の印（MOT）                    6 u16 有効の印（CTL）
-//  8 i16 左右の傾き [0.01度] 右が下で正     8 i16 ラダーの指令 [0.01度]
-// 10 i16 前後の傾き [0.01度] 機首上げで正  10 i16 ラダーの実位置 [0.01度]
-// 12 i16 曲がる速さ [0.01度/s] 右で正      12 i16 エレベーターの指令 [0.01度]
-// 14 i16 昇降の速さ [0.01 m/s] 上で正      14 i16 エレベーターの実位置 [0.01度]
-// 16 i16 上下の加速度 [0.001 G]            16 u16 ラダーのサーボの電流 [mA]
-// 18 i16 基板の気温 [0.1 ℃]                18 u16 エレベーターのサーボの電流 [mA]
-// 舵の符号とサーボの原点は決まっていない。CANのペイロードとは別の形である。
+//  8 i16 左右の傾き [0.01度] 右が下で正     8 i16 ラダーの入力 [0.1 %] 後縁が右で正
+// 10 i16 前後の傾き [0.01度] 機首上げで正  10 i16 ラダーの実位置 [0.1 %] 同上
+// 12 i16 曲がる速さ [0.01度/s] 右で正      12 i16 エレベーターの入力 [0.1 %] 後縁が上で正
+// 14 i16 昇降の速さ [0.01 m/s] 上で正      14 i16 エレベーターの実位置 [0.1 %] 同上
+// 16 i16 上下の加速度 [0.001 G]            16 i16 ラダーのサーボの電流 [mA]
+// 18 i16 基板の気温 [0.1 ℃]                18 i16 エレベーターのサーボの電流 [mA]
+// 舵の正の向きは決定済み。CANで届く実位置と電流の形は提案の段階で、100 %の基準も決まっていない。
 (function (root) {
   const VERSION = 0;
   const TYPE = { FLIGHT: 1, POSITION: 2, MOTION: 3, CONTROL: 4 };
@@ -47,9 +47,12 @@
     ACC: 1 << 2, // 水平の誤差が有効
   };
   // 姿勢と操舵の項目。[名前, 有効の印, 倍率, 符号つきか] を、8バイト目から2バイトずつ並べる。
+  // 舵の4つは割合 [%]。Cmdは操縦桿の入力（トリムを含まない）で、操縦桿の範囲の端が100 %。
+  // 無印はサーボの実位置で、トリムを含むので100 %を大きく超え得る。同じ基準で送れるとみなす【仮。CANの実位置の基準は未定】
+  // 正の向きは決定済みで、ラダーは後縁が右、エレベーターは後縁が上。
   const FIELDS = {
     motion: [['roll', 1, 100, true], ['pitch', 2, 100, true], ['turn', 4, 100, true], ['climb', 8, 100, true], ['load', 16, 1000, true], ['temp', 32, 10, true]],
-    control: [['rudderCmd', 1, 100, true], ['rudder', 2, 100, true], ['elevatorCmd', 4, 100, true], ['elevator', 8, 100, true], ['rudderAmp', 16, 1000, false], ['elevatorAmp', 32, 1000, false]],
+    control: [['rudderCmd', 1, 10, true], ['rudder', 2, 10, true], ['elevatorCmd', 4, 10, true], ['elevator', 8, 10, true], ['rudderAmp', 16, 1000, true], ['elevatorAmp', 32, 1000, true]],
   };
   const LENGTH = 20;
 
@@ -111,9 +114,11 @@
     let f = 0;
     FIELDS[type].forEach(([name, flag, scale, signed], i) => {
       if (!has(d[name])) return;
+      const x = Math.round(d[name] * scale);
+      if (x < (signed ? -32768 : 0) || x > (signed ? 32767 : 65535)) return; // 入りきらない値は、端の値にせず無効にする
       f |= flag;
-      if (signed) b.setInt16(8 + i * 2, clamp(d[name] * scale, -32768, 32767), true);
-      else b.setUint16(8 + i * 2, clamp(d[name] * scale, 0, 65535), true);
+      if (signed) b.setInt16(8 + i * 2, x, true);
+      else b.setUint16(8 + i * 2, x, true);
     });
     b.setUint8(0, (TYPE[type.toUpperCase()] << 4) | VERSION);
     b.setUint8(1, d.seq & 255);

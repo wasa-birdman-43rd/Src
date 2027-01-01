@@ -51,7 +51,7 @@
       const list = scenesOf(this.site.venue.type);
       this.scene = list.find((s) => s.key === key) || list[0];
       const toXY = this.site.proj.toXY;
-      Object.assign(this, { t: 0, seq: 0, turn: 0, marks: 0, leg: 0, done: false, before: [], helm: 0, climb: 0, aim: null, enter: null, from: 0 });
+      Object.assign(this, { t: 0, seq: 0, turn: 0, marks: 0, leg: 0, done: false, before: [], helm: 0, lift: 0, climb: 0, aim: null, enter: null, from: 0 });
       if (this.lake) {
         Object.assign(this, { route: ROUTE.map(toXY), p: toXY(this.site.venue.base), speed: 4, alt: 9, wind: [1.6, -1.1] });
         this.psi = Core.bearing(this.p, this.route[0]);
@@ -120,7 +120,8 @@
       this.turn += (rate - this.turn) * Math.min(1, dt / 1.2);
       this.psi = Core.norm360(this.psi + this.turn * dt);
       this.rate = rate;
-      this.helm += (rate * 2 - this.helm) * Math.min(1, dt / 0.3); // 舵は、指令に少し遅れて動く
+      this.helm += (rate * 10 - this.helm) * Math.min(1, dt / 0.3); // 舵は、入力に少し遅れて動く [%]
+      this.lift += (15 * this.wave(3.1, 1.2) - this.lift) * Math.min(1, dt / 0.3);
 
       const ground = this.alt < 0.1; // 地面を走っている間は、風で流されない
       const vx = this.speed * Math.sin(this.psi * RAD) + (ground ? 0 : this.wind[0]);
@@ -185,7 +186,8 @@
           load: 1 + 0.02 * this.wave(0.9, 0.4),
           temp: 31.5,
         }),
-        Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 2, rudder: this.helm, elevatorCmd: 1.5 * this.wave(3.1, 1.2), elevator: 1.5 * this.wave(3.1, 1.2) - 0.1, rudderAmp: 0.18 + 0.01 * Math.abs(this.helm), elevatorAmp: 0.16 }),
+        Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 10, rudder: this.helm, elevatorCmd: 15 * this.wave(3.1, 1.2), elevator: this.lift + 8, // 8 %はトリム
+          rudderAmp: 0.18 + 0.002 * Math.abs(this.helm), elevatorAmp: 0.16 }),
       ];
     }
   }

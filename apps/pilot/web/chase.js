@@ -5,6 +5,7 @@
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
+  for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd']) steady[k] = new Core.Steady();
   const plot = new PlotView($('plot'));
   const look = { view: 'map', span: 120, range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
   let session;
@@ -45,6 +46,8 @@
 
     const gap = Core.gap(v.pos, session.chaser, t);
     num('gap', gap === null ? '—' : gap > 990 ? '遠い' : String(gap));
+    for (const k of ['rudder', 'rudderCmd']) text($(k), rudderWord(steady[k].push(v[k], t)));
+    for (const k of ['elevator', 'elevatorCmd']) text($(k), elevatorWord(steady[k].push(v[k], t)));
     text($('link'), `受信 ${reception ?? '—'}%`);
     $('link').classList.toggle('bad', reception !== null && reception < 80); // 【仮】
     const rec = $('rec');
@@ -61,16 +64,19 @@
   }
 
   // ---- 一覧 ----
-  const fix = (x, n) => (Core.num(x) ? x.toFixed(n) : '—');
-  // 正と負を言葉にする。符号の向きを覚えていなくても読めるように。
-  const sided = (x, plus, minus, n) => {
-    const s = fix(Core.num(x) ? Math.abs(x) : x, n);
-    return s === '—' || Number(s) === 0 ? s : `${x > 0 ? plus : minus} ${s}`;
-  };
-  const pair = (a, b) => `${fix(a, 1)} ／ ${fix(b, 1)}`;
+  const { fix, sided, rudderWord, elevatorWord } = Core;
   const meters = (d) => (!Core.num(d) ? '—' : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`);
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const LIST = [
+    ['舵（角度は仮の換算）', [
+      ['ラダーの舵角', (v) => rudderWord(v.rudder, 1)],
+      ['ラダーの入力', (v) => rudderWord(v.rudderCmd, 1)],
+      ['エレベーターの舵角（トリム込み）', (v) => elevatorWord(v.elevator, 1)],
+      ['エレベーターの入力', (v) => elevatorWord(v.elevatorCmd, 1)],
+      ['ラダーのサーボの電流', (v) => `${fix(v.rudderAmp, 2)} A`],
+      ['エレベーターのサーボの電流', (v) => `${fix(v.elevatorAmp, 2)} A`],
+      ['操舵の通信', (v) => (v.can === null ? '—' : v.can ? '受信中' : 'なし')],
+    ]],
     ['飛び方', [
       ['対気速度（ピトー管）', (v) => `${fix(v.pitot, 1)} m/s`],
       ['対気速度（風車）', (v) => `${fix(v.wind, 1)} m/s`],
@@ -87,12 +93,6 @@
       ['機首の方位', (v) => `${fix(v.heading, 0)}°`],
       ['進路', (v) => `${fix(v.track, 0)}°`],
       ['横へ流される角度', (v) => `${Core.num(v.track) && Core.num(v.heading) && v.gs > 2 ? sided(Core.norm360(v.track - v.heading + 180) - 180, '右へ', '左へ', 0) : '—'}°`],
-    ]],
-    ['舵（指令 ／ 実位置）', [
-      ['ラダー', (v) => `${pair(v.rudderCmd, v.rudder)}°`],
-      ['エレベーター', (v) => `${pair(v.elevatorCmd, v.elevator)}°`],
-      ['サーボの電流', (v) => `${fix(v.rudderAmp, 2)} ／ ${fix(v.elevatorAmp, 2)} A`],
-      ['操舵の通信', (v) => (v.can === null ? '—' : v.can ? '受信中' : 'なし')],
     ]],
     ['場所', [
       ['発進からの距離', (v) => meters(v.pos && session.home ? Core.dist(v.pos, session.home) : null)],

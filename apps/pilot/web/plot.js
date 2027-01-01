@@ -4,11 +4,12 @@
   const ORANGE = '#f47230';
   // linesは [記録の名前, 呼び名, 色]。minは縦の範囲の最小の幅。zeroは0を必ず真ん中にする。
   const CHARTS = [
+    { name: 'ラダー', unit: '°（＋は右）', digits: 0, min: 10, zero: true, lines: [['rudder', '舵角', BLUE], ['rudderCmd', '入力', ORANGE]] },
+    { name: 'エレベーター', unit: '°（＋は上）', digits: 0, min: 10, zero: true, lines: [['elevator', '舵角', BLUE], ['elevatorCmd', '入力', ORANGE]] },
     { name: '対気速度', unit: 'm/s', digits: 1, min: 2, lines: [['pitot', 'ピトー管', BLUE], ['wind', '風車', ORANGE]] },
     { name: '高度', unit: 'm', digits: 1, min: 2, lines: [['alt', '', BLUE]] },
-    { name: '回転数', unit: 'rpm', digits: 0, min: 20, lines: [['rpm', '', BLUE]] },
     { name: '左右の傾き', unit: '°（＋は右）', digits: 0, min: 10, zero: true, lines: [['roll', '', BLUE]] },
-    { name: 'ラダー', unit: '°', digits: 0, min: 10, zero: true, lines: [['rudder', '実位置', BLUE], ['rudderCmd', '指令', ORANGE]] },
+    { name: '回転数', unit: 'rpm', digits: 0, min: 20, lines: [['rpm', '', BLUE]] },
   ];
   const INK = '#0b0f14';
   const SOFT = '#56616c';
@@ -53,8 +54,8 @@
       g.clearRect(0, 0, w, h);
       const left = 36;
       const right = w - 12;
-      const foot = 18;
-      const tall = (h - foot) / CHARTS.length;
+      const head = 18; // 時間の軸。下に置くと、画面が低いときに隠れる
+      const tall = (h - head) / CHARTS.length;
       const x = (t) => right - ((now - t) / span) * (right - left);
       const touched = this.cursor !== null && this.cursor >= left && this.cursor <= right ? now - ((right - this.cursor) / (right - left)) * span : null;
       const rows = log.recent(now, span);
@@ -71,7 +72,7 @@
       const shown = touched !== null ? log.near(touched) : last && now - last.now <= 1 ? last : null;
 
       CHARTS.forEach((c, i) => {
-        const y0 = i * tall;
+        const y0 = head + i * tall;
         const top = y0 + 29;
         const bottom = y0 + tall - 7;
         let [lo, hi] = Core.range(rows.flatMap((r) => c.lines.map(([k]) => r[k])), c.min);
@@ -132,7 +133,7 @@
         }
       });
       // 時間の軸
-      const base = h - foot + 7;
+      const base = head / 2;
       write(`${span / 60}分前`, left, base);
       write(`${span / 120}分前`, (left + right) / 2, base, { align: 'center' });
       write('今', right, base, { align: 'right' });
@@ -140,8 +141,8 @@
         g.strokeStyle = INK;
         g.lineWidth = 1;
         g.beginPath();
-        g.moveTo(this.cursor, 20);
-        g.lineTo(this.cursor, h - foot);
+        g.moveTo(this.cursor, head);
+        g.lineTo(this.cursor, h);
         g.stroke();
         const s = Math.round(now - touched);
         g.fillStyle = '#fff';

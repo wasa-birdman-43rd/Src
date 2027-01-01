@@ -99,10 +99,10 @@
       const room = all ? h - top - u * 10 : h;
       const box = Core.cover(this.all, last && last.pos, (u * 7 * (this.all.y1 - this.all.y0)) / room);
       const center = all ? [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2] : last.pos; // 途切れている間は、最後の位置のまま動かさない
-      // 「そば」では、追走する人が離れても入るように、範囲を広げる
+      // 「そば」では、追走する人が離れても、下の札に隠れずに入るように、範囲を広げる
       const close = look.range === 'close';
       const apart = close && chaser && last ? Core.dist(last.pos, chaser) : 0;
-      const tall = Math.max(this.site.venue.range[look.range], Math.min(1000, apart * 2.6));
+      const tall = Math.max(this.site.venue.range[look.range], Math.min(1000, (apart * h) / Math.max(h * 0.2, h * 0.58 - u * 18)));
       const s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / tall;
       const ox = w / 2;
       const oy = north ? top + room / 2 : h * (close ? 0.42 : 0.68); // 進む向きが上のときは、前を広く取る

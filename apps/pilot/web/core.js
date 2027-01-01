@@ -79,6 +79,17 @@
 
   // ---- 受けた値と、その新しさ ----
 
+  // 割合が+100 %と-100 %のときの舵面の角度 [度]【仮。機体で測っていない】。Tailの操舵範囲は、正と負で違い得る。
+  // それぞれの側で、割合と角度が比例するとみなす。リンク機構のために比例しなければ、測った表に替える。
+  const STEER = { rudder: { plus: 20, minus: 20 }, elevator: { plus: 15, minus: 15 } };
+  // 割合を舵面の角度に直す。入力は、操縦桿の分だけの舵角になる。実位置が入力と同じ基準で届くときだけ、2つを比べられる。
+  const steer = (v) => {
+    for (const k of ['rudder', 'elevator']) {
+      for (const key of [k, `${k}Cmd`]) if (num(v[key])) v[key] *= (v[key] < 0 ? STEER[k].minus : STEER[k].plus) / 100;
+    }
+    return v;
+  };
+
   class Store {
     constructor(site) {
       this.stale = site.venue.stale;
@@ -172,7 +183,7 @@
         lon: p1 ? p1.lon : null,
         sats: p1 ? p1.sats : null,
         ...part(this.motion, ['roll', 'pitch', 'turn', 'climb', 'load', 'temp']),
-        ...part(this.control, ['rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'rudderAmp', 'elevatorAmp']),
+        ...steer(part(this.control, ['rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'rudderAmp', 'elevatorAmp'])),
         lost: this.lost,
       };
     }
@@ -558,10 +569,19 @@
     }
   }
 
+  const fix = (x, n) => (num(x) ? x.toFixed(n) : '—');
+  // 正と負を言葉にする。符号の向きを覚えていなくても読めるように。
+  const sided = (x, plus, minus, n) => {
+    const s = fix(num(x) ? Math.abs(x) : x, n);
+    return s === '—' || Number(s) === 0 ? s : `${x > 0 ? plus : minus} ${s}`;
+  };
+  // 舵角の言い方。舵面の後縁が動く向きで言う。
+  const rudderWord = (x, n = 0) => (num(x) ? `${sided(x, '右', '左', n)}°` : '—');
+  const elevatorWord = (x, n = 0) => (num(x) ? `${sided(x, '上', '下', n)}°` : '—');
   // 3文字までに収める。10以上は小数を出さない。
   const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
 
-  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, LEAN, Lean, Log, range, Reception, Trail, cover, Zone, notice, Steady, fmtShort };
+  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, STEER, LEAN, Lean, Log, range, Reception, Trail, cover, Zone, notice, Steady, fix, sided, rudderWord, elevatorWord, fmtShort };
   if (typeof module === 'object' && module.exports) module.exports = Core;
   else root.Core = Core;
 })(typeof self === 'object' ? self : this);

@@ -12,7 +12,7 @@ const site = new Core.Site(Venues.biwa, Lake);
 
 test('形：姿勢と操舵も20バイトで、往復しても値と符号が変わらない。無い値はnull', () => {
   const m = { roll: -3.25, pitch: 1.5, turn: -4.99, climb: -0.35, load: 0.98, temp: -2.5 };
-  const c = { rudderCmd: -12.34, rudder: 11.11, elevatorCmd: 0, elevator: -0.01, rudderAmp: 0.18, elevatorAmp: 1.2 };
+  const c = { rudderCmd: -12.3, rudder: 11.1, elevatorCmd: 0, elevator: -325.1, rudderAmp: 0.18, elevatorAmp: -1.2 };
   for (const [enc, d, type] of [[Frame.encodeMotion, m, 'motion'], [Frame.encodeControl, c, 'control']]) {
     const b = enc({ seq: 7, t: 123456, ...d });
     assert.equal(b.byteLength, 20);
@@ -42,10 +42,59 @@ test('形：右の傾き、機首上げ、右旋回、上昇は、正の数と�
   assert.deepEqual([b.getUint8(0), b.getUint16(6, true)], [0x30, 15]);
 });
 
+test('操舵：割合を舵面の角度に直す。正と負で別の値を使い、向きは変えない', () => {
+  const read = (d) => {
+    const s = new Core.Store(site);
+    s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, ...d })), 0);
+    s.read(0.1);
+    return s.read(0.1); // 2回読んでも、2回は掛けない
+  };
+  const was = structuredClone(Core.STEER);
+  Object.assign(Core.STEER.rudder, { plus: 20, minus: 10 });
+  Object.assign(Core.STEER.elevator, { plus: 12, minus: 16 });
+  try {
+    const v = read({ rudder: 50, rudderCmd: -50, elevator: -100, elevatorCmd: 100, rudderAmp: 0.5 });
+    assert.deepEqual([v.rudder, v.rudderCmd, v.elevator, v.elevatorCmd, v.rudderAmp], [10, -5, -16, 12, 0.5]);
+    near(read({ elevator: 425 }).elevator, 51, 1e-9, 'トリムで100 %を超える');
+  } finally {
+    Object.assign(Core.STEER.rudder, was.rudder);
+    Object.assign(Core.STEER.elevator, was.elevator);
+  }
+  const v = read({ rudder: 0 });
+  assert.deepEqual([v.rudder, v.rudderCmd], [0, null], '0と、値が無いことを分ける');
+  assert.equal(read({ elevator: 4000 }).elevator, null, '入りきらない値は、端の値にせず無効にする');
+});
+
+test('操舵：言葉。ラダーは正が右、エレベーターは正が上', () => {
+  assert.deepEqual([5, -5, 0, -0.2, null].map((x) => Core.rudderWord(x)), ['右 5°', '左 5°', '0°', '0°', '—']);
+  assert.deepEqual([5, -5, 0, 0.2, null].map((x) => Core.elevatorWord(x)), ['上 5°', '下 5°', '0°', '0°', '—']);
+  assert.equal(Core.rudderWord(-1.26, 1), '左 1.3°');
+});
+
+test('操舵：偽データでは、左右とも、入力と同じ向きに舵が付いて動き、機体が曲がる', () => {
+  const n = { 1: 0, [-1]: 0 };
+  for (const [venue, scene, sec] of [['biwa', 'zone', 120], ['fujikawa', 'side', 60]]) {
+    const s = new Session(new Core.Site(Venues[venue], Lake), scene);
+    let held = 0; // 同じ向きの入力が続いた時間 [s]
+    let side = 0;
+    for (let t = 0; t < sec; t += 0.1) {
+      const { v } = s.step(0.1);
+      near(v.elevator - v.elevatorCmd, 1.2, 0.8, 'トリムの分');
+      const now = Math.abs(v.rudderCmd) > 2 ? Math.sign(v.rudderCmd) : 0;
+      held = now === side ? held + 0.1 : 0;
+      side = now;
+      if (!side || held < 2) continue;
+      n[side]++;
+      assert.deepEqual([Math.sign(v.rudder), Math.sign(v.turn)], [side, side], `${venue} ${t}`);
+    }
+  }
+  assert.ok(n[1] > 10 && n[-1] > 10, JSON.stringify(n));
+});
+
 test('操舵：古い値は消える', () => {
   const s = new Core.Store(site);
   s.push(Frame.decode(Frame.encodeControl({ seq: 1, t: 100, rudder: 5, rudderCmd: 6, elevator: 1, elevatorCmd: 2, rudderAmp: 0.1, elevatorAmp: 0.2 })), 0);
-  assert.equal(s.read(0.5).rudder, 5);
+  near(s.read(0.5).rudder, (5 * Core.STEER.rudder.plus) / 100, 1e-9);
   const v = s.read(1.5);
   for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd', 'rudderAmp', 'elevatorAmp']) assert.equal(v[k], null, k);
 });

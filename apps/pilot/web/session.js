@@ -31,7 +31,7 @@
       this.wind = new Core.Wind();
       this.lean = new Core.Lean();
       this.reception = new Core.Reception();
-      this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'windSpeed']);
+      this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'windSpeed']);
       this.flown = 0; // 飛んだ距離 [m]。途切れた間は数えない
       this.home = site.venue.base ? site.proj.toXY(site.venue.base) : null;
       this.seen = null; // 最後に取れた位置と向き
