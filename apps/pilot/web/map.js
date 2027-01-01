@@ -1,6 +1,6 @@
 // 地図を描く。真上から見た図に、軌跡と自機を重ねる。
 (function (root) {
-  const { spread, boxAt, contains, hits, freest } = root.Place;
+  const { spread, boxAt, contains, hits, overlap, freest } = root.Place;
   const RAD = Math.PI / 180;
   const COLORS = {
     light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', mesh: '#7a1f8a', ahead: '#c44a00', aheadFill: '#ffe0c2', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
@@ -44,8 +44,8 @@
       this.open.rect(-1e5, -1e5, 2e5, 2e5);
       this.open.arc(...this.base, site.venue.zone.exempt, 0, 7);
       this.areas = new Path2D();
-      for (const r of site.venue.zone.areas) {
-        r.map(toXY).forEach(([x, y], i) => (i ? this.areas.lineTo(x, y) : this.areas.moveTo(x, y)));
+      for (const r of site.areas) {
+        r.forEach(([x, y], i) => (i ? this.areas.lineTo(x, y) : this.areas.moveTo(x, y)));
         this.areas.closePath();
       }
     }
@@ -314,7 +314,9 @@
         const aside = half[0] + u * 4;
         const steps = [[0, -6], [0, 6], [0, 10], [aside / u, 0], [-aside / u, 0], [aside / u, -5], [-aside / u, -5], [aside / u, 5], [-aside / u, 5], [0, -10], [0, 14], [0, -14]];
         const spot = freest(q, half, steps.map(([x, y]) => [x * u, y * u]), [...taken, ...marks], [0, cover, w, h]);
-        if (all && card && spot.cost) continue; // 名前と距離は札にあるので、読めない所へは重ねない
+        // 名前と距離は札にあるので、読めない所へは重ねない。字の1割までが札に隠れるのは、読めるとみなす
+        const letters = [half[0] - u, u * 2.3];
+        if (card && (all ? spot.cost : overlap([card], boxAt(spot.at, letters)) > 0.4 * letters[0] * letters[1])) continue;
         this.label(name, ...spot.at, u * 4.6);
         taken.push(boxAt(spot.at, half));
       }

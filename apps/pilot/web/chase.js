@@ -62,7 +62,7 @@
     ['場所', [
       ['プラホからの距離（位置は仮）', (v) => meters(fromHome(v), 2)],
       ['飛んだ道のり', () => meters(player.session.flown, 2)],
-      ['禁止区域まで', (v) => { const c = v.pos ? player.session.zone.clearance(v.pos) : null; return c !== null && c < 0 ? '中' : meters(c); }],
+      ['禁止区域まで', (v) => { const c = v.pos ? player.session.zone.distance(v.pos) : null; return c !== null && c < 0 ? '中' : meters(c); }],
       ['緯度', (v) => fix(v.lat, 5)],
       ['経度', (v) => fix(v.lon, 5)],
       ['誤差 ／ 衛星の数', (v) => `${fix(v.acc, 1)} m ／ ${fix(v.sats, 0)}`],

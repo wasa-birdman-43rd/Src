@@ -67,7 +67,7 @@
     }
 
     begin(key) {
-      const base = this.site.start.at;
+      const { at: base, dir } = this.site.start;
       const pylon = Core.move(base, PLAN.out, PLAN.far); // 回るパイロン
       Object.assign(this, { scene: { key }, t: 0, seq: 0, marks: 0, done: false, before: [], from: 0, base, pylon });
       Object.assign(this, {
@@ -75,8 +75,8 @@
         events: {}, // 出来事の時刻 [s]
         // 位置と動き。角度は度、長さはm、速さはm/s
         p: base,
-        psi: PLAN.out, // 機首の向き
-        track: PLAN.out, // 進んでいる向き
+        psi: dir, // 機首の向き。台の先端へ走り、発進してから西へ向ける
+        track: dir, // 進んでいる向き
         speed: 0, // 対気速度
         gs: 0,
         alt: 0.5,

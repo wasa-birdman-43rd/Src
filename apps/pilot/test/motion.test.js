@@ -165,8 +165,8 @@ function noise() {
 // 東西にのびる、まっすぐな区域。南の端がy=0。入る時刻と場所を、手で計算できる。
 const flat = (() => {
   const proj = Core.makeProj({ lat: 35, lon: 136 });
-  const ring = [[-9000, 0], [9000, 0], [9000, 2000], [-9000, 2000]].map(proj.toLL);
-  return { proj, shore: null, venue: { zone: { areas: [ring], near: 150, ahead: 30 } } };
+  const ring = [[-9000, 0], [9000, 0], [9000, 2000], [-9000, 2000]];
+  return { proj, shore: null, areas: [ring], venue: { zone: { near: 150, ahead: 30 } } };
 })();
 // [x, y]からtrackへまっすぐ飛ぶ。editで、途中の値を変える。
 const fly = (from, track, gs, sec, edit = () => {}) => {

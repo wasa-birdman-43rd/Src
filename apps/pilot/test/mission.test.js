@@ -18,13 +18,16 @@ const fly = (key, more, each = () => {}) => {
   return s;
 };
 
-test('想定フライトのパイロンは、会場の仮の点と同じ場所にある', () => {
+test('想定フライトは、会場のパイロンでなく、自分の架空の点を回る', () => {
+  const { at, dir } = site.start;
   const pins = makeDemo(site, 'plan').pins;
-  assert.equal(pins.length, site.venue.pylons.length);
-  site.venue.pylons.forEach((k, i) => {
-    assert.equal(pins[i].name, k.name);
-    assert.ok(Core.dist(pins[i].at, site.proj.toXY(k)) < 2);
-  });
+  const seen = pins.map((k) => [k.name, Math.round(Core.bearing(at, k.at)), Math.round(Core.dist(at, k.at))]);
+  assert.deepEqual(seen, [['パイロン1', 278, 5000], ['パイロン2', 320, 6000]]);
+  for (const k of site.venue.pylons) assert.ok(!pins.some((p) => p.name === k.name), k.name);
+  // 台の先端へ、まっすぐ走り出す
+  const s = new Session(site, 'plan');
+  while (!s.demo.events.launch) s.step(0.1);
+  assert.ok(Math.abs(Core.norm180(Core.bearing(at, s.demo.p) - dir)) < 0.1);
 });
 
 test('想定：西へ出て、左へパイロンを回り、疲れて、帰る途中で着水する', () => {

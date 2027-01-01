@@ -44,7 +44,7 @@ test('下がり続けている：10 sで0.4 m下がったら出す。上下の�
 });
 
 test('区域：早めの知らせは45 s前から出し、近いだけでは言葉にしない', () => {
-  const flat = { proj: Core.makeProj({ lat: 35.3, lon: 136.1 }), shore: { signed: (p) => 5000 - p[1] }, venue: { base: { lat: 35, lon: 136 }, zone: { ...Venues.biwa.zone } } };
+  const flat = { proj: Core.makeProj({ lat: 35.3, lon: 136.1 }), shore: { signed: (p) => 5000 - p[1] }, areas: [], venue: { base: { lat: 35, lon: 136 }, zone: { ...Venues.biwa.zone } } };
   const first = (limit) => {
     const z = new Core.Zone(flat, limit);
     for (let t = 0, y = 3000; y < 4650; t += 0.1, y += 0.7) {
