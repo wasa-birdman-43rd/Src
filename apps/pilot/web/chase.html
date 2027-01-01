@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>追走用アプリの草案</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="chase">
+<main id="stage" data-layout="chase" data-color="light" aria-label="追走用の画面">
+  <section id="map">
+    <canvas id="canvas"></canvas>
+    <div id="notice" role="status"></div>
+    <div id="foot">
+      <div id="tags"><span>偽データ</span><span id="provisional"></span><span id="forecast"></span></div>
+      <div id="credit"></div>
+    </div>
+    <i id="unit"></i>
+  </section>
+  <section id="tiles">
+    <div class="tile" id="speed"><p><span>機速</span><em>m/s</em><small></small></p><b></b></div>
+    <div class="tile" id="gs"><p><span>対地</span><em>m/s</em></p><b></b></div>
+    <div class="tile" id="alt"><p><span>高度</span><em>m</em></p><b></b></div>
+    <div class="tile wide" id="wind"><p><span>風</span><em>m/s</em><small></small></p><b><i></i><span></span></b></div>
+    <div class="tile" id="rpm"><p><span>回転</span><em>rpm</em></p><b></b></div>
+    <div class="tile low" id="home"><p><span>プラホ</span><em>km</em><small>仮</small></p><b></b></div>
+    <div class="tile low" id="flown"><p><span>道のり</span><em>km</em></p><b></b></div>
+    <div class="tile low" id="gap"><p><span>機体まで</span><em>m</em></p><b></b></div>
+    <div class="tile low" id="lean"><p><span>傾き</span></p><b></b></div>
+    <div class="tile low" id="rudder"><p><span>ラダー</span><small>仮</small></p><b></b></div>
+    <div class="tile low" id="elevator"><p><span>エレベーター</span><small>仮</small></p><b></b></div>
+  </section>
+  <section id="strip">
+    <div id="rec"></div>
+    <div id="link"></div>
+  </section>
+  <section id="graphs" aria-label="グラフ"><canvas id="plot"></canvas></section>
+  <section id="data" aria-label="データの一覧"><div></div></section>
+</main>
+
+<form id="desk" aria-label="地図と偽データの操作">
+  <div id="views" role="group" aria-label="出すもの"></div>
+  <div id="plans" role="group" aria-label="地図の範囲"></div>
+  <label>会場<select id="venue"></select></label>
+  <label class="wide">場面<select id="scene"></select></label>
+  <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
+  <button id="up" type="button"></button>
+  <button id="span" type="button"></button>
+  <button id="mesh" type="button"></button>
+  <button id="fetch" type="button">予報を取る</button>
+  <a href="index.html">パイロット用</a>
+</form>
+
+<script src="core.js"></script>
+<script src="mesh-sample.js"></script>
+<script src="mesh.js"></script>
+<script src="frame.js"></script>
+<script src="venues.js"></script>
+<!-- 公開しない会場の設定。無ければ読まない。README.mdを参照 -->
+<script src="private.js" onerror="void 0"></script>
+<script src="lake.js"></script>
+<script src="field.js"></script>
+<script src="demo.js"></script>
+<script src="mission.js"></script>
+<script src="session.js"></script>
+<script src="map.js"></script>
+<script src="plot.js"></script>
+<script src="chase.js"></script>
+</body>
+</html>

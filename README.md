@@ -22,6 +22,7 @@
 | `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
+| `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
 | `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、設定の保存、Docsとの一致 |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 
@@ -63,7 +64,7 @@ GitHub Actionsが次を実行します。
 
 | 名前 | 内容 | 実行する条件 |
 | --- | --- | --- |
-| Check | PC上のテスト、GPIO割当とDocsの照合、書式 | すべてのPull Request、`main` への反映、毎日6:17ごろ |
+| Check | PC上のテスト、スマホ表示の試験、GPIO割当とDocsの照合、書式 | すべてのPull Request、`main` への反映、毎日6:17ごろ |
 | Build | 両基板のビルドと、書込みパッケージの作成。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
 | Release | CheckとBuildをやり直し、リリースの下書きを作る | 手動 |
 

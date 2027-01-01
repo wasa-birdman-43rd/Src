@@ -22,3 +22,6 @@ Thumbs.db
 
 # 認証情報
 .env
+
+# 公開しない会場の設定（apps/pilot/README.md）
+/apps/pilot/web/private.js

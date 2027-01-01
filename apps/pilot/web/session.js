@@ -1,0 +1,93 @@
+// 受けたデータから、画面に出す値を作る。パイロット用と追走用で共通。画面には触らない。
+// 今は偽データだけで動く。計測基板につなぐときは、次の4つを替える。
+// - step()の中身をBLEの通知に替える。読めないデータも、Store.push(null)で知らせる。
+// - 受けた時刻と今の時刻を、スリープ中も進む時計で比べる。performance.now()は、Androidではスリープ中に止まる。
+//   画面側のloop()にある0.5 sの上限は偽データを進めるためのもので、残すと、止まっていた間の古い値を新しいとみなす。
+// - 追走する人の位置を、スマホの位置情報に替える。受けた時刻も、同じ時計で比べる。
+// - 軌跡を端末に残し、アプリが再起動しても続きから描く。
+(function (root) {
+  const node = typeof module === 'object' && module.exports;
+  const Core = node ? require('./core.js') : root.Core;
+  const Frame = node ? require('./frame.js') : root.Frame;
+  const { makeDemo } = node ? require('./mission.js') : root;
+
+  const { num } = Core;
+
+  class Session {
+    constructor(site, scene) {
+      this.site = site;
+      this.now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
+      this.restart(scene);
+    }
+
+    restart(scene) {
+      const { site } = this;
+      const demo = (this.demo = makeDemo(site, scene));
+      this.store = new Core.Store(site);
+      this.trail = new Core.Trail(site.venue.trail);
+      this.zone = new Core.Zone(site);
+      this.facing = new Core.Facing();
+      this.wind = new Core.Wind();
+      this.lean = new Core.Lean();
+      this.reception = new Core.Reception();
+      this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'windSpeed']);
+      // 飛んだ道のり [m]。対地速度を足していく。途切れた間は、戻ったときに、まっすぐ飛んだとみなして足す
+      this.flown = 0;
+      this.anchor = null; // 最後に届いた位置と、そこまでの道のり
+      demo.before.forEach((b, i, all) => (this.flown += i ? Core.dist(all[i - 1].p, b.p) : 0)); // 場面が始まる前の分
+      this.home = site.venue.base ? site.proj.toXY(site.venue.base) : null;
+      this.seen = null; // 最後に取れた位置と向き
+      // 場面が始まる前に飛んだ分の軌跡
+      this.now += 10;
+      this.start = this.now; // 受け始めた時刻
+      this.rest = 0; // まだ進めていない時間 [s]
+      for (const b of demo.before) this.trail.push(b.p, this.now - demo.t + b.t);
+      this.step(0.1);
+    }
+
+    step(dt) {
+      // データは0.1 sごとに1回だけ届く。端数は次へ回す。端数でも作ると、受信の割合が高く出る。
+      const d = 0.1;
+      for (this.rest += dt; this.rest > d - 1e-6; this.rest -= d) {
+        this.demo.step(d);
+        this.now += d;
+        const { now } = this;
+        for (const f of this.demo.frames()) {
+          const m = Frame.decode(f);
+          this.store.push(m, now);
+          if (m?.type === 'flight') this.reception.push(now);
+        }
+        const v = this.store.read(now);
+        this.trail.push(v.pos, v.posAt);
+        this.chaser = { ...this.demo.chaser(), at: now };
+        this.chaser.pos = this.site.proj.toXY(this.chaser);
+        const dir = this.facing.read(v) ?? null;
+        if (v.pos) this.seen = { pos: v.pos, dir: dir ?? this.seen?.dir ?? 0 };
+        this.wind.push(v);
+        this.measure(v, d);
+        const at = this.zone.update(v);
+        const wind = this.wind.read(now);
+        this.log.push(now, { ...v, windSpeed: wind?.speed });
+        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), reception: this.reception.read(now) };
+      }
+      return this.last;
+    }
+
+    measure(v, d) {
+      if (!v.pos) {
+        this.gone = true;
+        return;
+      }
+      const { anchor } = this;
+      if (this.gone && anchor) {
+        const far = Core.dist(anchor.pos, v.pos);
+        if (far < 20 * (v.now - anchor.at) + 30) this.flown = anchor.flown + far; // 位置が飛んだときは足さない【仮】
+      } else if (num(v.gs) && v.gs > 1) this.flown += v.gs * d; // 1 m/s以下は、止まっているときの揺れとみなす【仮】
+      this.gone = false;
+      if (v.posAt !== anchor?.at) this.anchor = { pos: v.pos, at: v.posAt, flown: this.flown };
+    }
+  }
+
+  if (node) module.exports = { Session };
+  else root.Session = Session;
+})(typeof self === 'object' ? self : this);

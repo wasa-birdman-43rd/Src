@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>パイロット表示の草案</title>
+<meta name="claude:search" content="人力飛行機のパイロットが見るスマホ画面の案を4つ見比べる草案。地図の上の現在地と軌跡、対気速度、高度を大きく出し、禁止区域の中にいるときだけ警告する。琵琶湖と富士川滑空場。配置、地図の範囲と向き、軌跡の長さ、色を変えられる。別名：操縦者用ナビ、フライトディスプレイ、HPA display。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage" aria-label="パイロットの画面">
+  <section id="map">
+    <canvas id="canvas"></canvas>
+    <div id="notice" role="status"></div>
+    <div id="foot">
+      <div id="tags"><span>偽データ</span><span id="provisional"></span></div>
+      <div id="credit"></div>
+    </div>
+    <i id="unit"></i>
+  </section>
+  <section id="tiles">
+    <div class="tile" id="speed"><p><span>速度</span><em>m/s</em><small></small></p><b></b></div>
+    <div class="tile" id="alt"><p><span>高度</span><em>m</em></p><b></b></div>
+  </section>
+  <section id="strip">
+    <div id="rpm"><span>回転</span><b></b></div>
+    <div id="rec"></div>
+    <button id="mark" type="button">印</button>
+  </section>
+  <div class="lean" id="leanL" aria-hidden="true"><div><i></i></div></div>
+  <div class="lean" id="leanR" aria-hidden="true"><div><i></i></div></div>
+</main>
+
+<form id="desk" aria-label="案を見比べるための操作">
+  <div id="plans" role="group" aria-label="画面の案"></div>
+  <p><span id="about"></span><span class="hint">。字の大きさは「実際の大きさ」で見る。2回たたくと戻る</span></p>
+  <label>会場<select id="venue"></select></label>
+  <label class="wide">場面<select id="scene"></select></label>
+  <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
+  <button id="open" type="button">設定を変える</button>
+  <button id="only" type="button">実際の大きさ</button>
+  <a href="chase.html">追走用</a>
+</form>
+
+<dialog id="settings" aria-label="設定">
+  <form method="dialog">
+    <div id="list"></div>
+    <div class="foot"><button id="wipe" type="button">軌跡を消す</button><button>閉じる</button></div>
+  </form>
+</dialog>
+
+<script src="core.js"></script>
+<script src="frame.js"></script>
+<script src="venues.js"></script>
+<!-- 公開しない会場の設定。無ければ読まない。README.mdを参照 -->
+<script src="private.js" onerror="void 0"></script>
+<script src="looks.js"></script>
+<script src="lake.js"></script>
+<script src="field.js"></script>
+<script src="demo.js"></script>
+<script src="mission.js"></script>
+<script src="session.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
