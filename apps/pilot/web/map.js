@@ -138,17 +138,6 @@
         const drop = (k.size + (this.site.venue.zone?.shore || 0)) * s + u * 3.5; // 島と区域が隠れないように、名前を下へ離す
         if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1] + (drop < u * 16 ? drop : 0), u * 4.6, 'center', w);
       }
-      if (this.base && this.site.shore) {
-        const q = at(this.base);
-        g.fillStyle = c.ink;
-        g.strokeStyle = c.halo;
-        g.lineWidth = u * 0.8;
-        g.beginPath();
-        g.rect(q[0] - u * 1.6, q[1] - u * 1.6, u * 3.2, u * 3.2);
-        g.stroke();
-        g.fill();
-        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(this.site.venue.base.name, q[0], q[1] + u * 5, u * 4.6, 'center', w);
-      }
 
       // 想定フライトの目印。ひし形で示す
       for (const k of pins || []) {
@@ -167,6 +156,28 @@
       // 軌跡
       const own = pos && at(pos);
       this.drawTrail(parts, at, own, all ? -Infinity : now - 120, all ? 1.6 : 2.4); // 全体では、全部を同じ濃さで出す
+
+      if (this.base && this.site.shore) {
+        const q = at(this.base);
+        // 台を横から見た形を、白い札に入れる。自機の矢印やパイロンと見分けるため
+        const r = u * 4;
+        const deck = (x, y) => [q[0] + x * r, q[1] + y * r];
+        g.fillStyle = '#fff';
+        g.strokeStyle = '#0b0f14';
+        g.lineWidth = u * 0.9;
+        g.beginPath();
+        g.rect(...deck(-1, -1), r * 2, r * 2);
+        g.fill();
+        g.stroke();
+        g.lineWidth = u * 1.3;
+        g.beginPath();
+        for (const [a, b] of [[[-0.62, -0.38], [0.62, -0.38]], [[-0.36, -0.38], [-0.36, 0.58]], [[0.36, -0.38], [0.36, 0.58]]]) {
+          g.moveTo(...deck(...a));
+          g.lineTo(...deck(...b));
+        }
+        g.stroke();
+        if (q[0] > -r && q[0] < w + r && q[1] > -r && q[1] < h) this.label(this.site.venue.base.name, q[0], q[1] + u * 7.5, u * 4.8, 'center', w);
+      }
 
       if (own && ahead && Core.dist(own, at(ahead.at)) > u * 9) this.drawAhead(own, at(ahead.at)); // 短いと、自機に隠れる
       if (own) this.me(own[0], own[1], ((dir ?? 0) - turn) * RAD, u * (all ? 4.4 : 5.5), dir !== null);

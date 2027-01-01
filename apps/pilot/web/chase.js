@@ -5,7 +5,7 @@
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady(), gs: new Core.Steady(), roll: new Core.Steady() };
-  for (const k of ['rudder', 'rudderCmd', 'elevator', 'elevatorCmd']) steady[k] = new Core.Steady();
+  for (const k of ['rudder', 'elevator']) steady[k] = new Core.Steady();
   const plot = new PlotView($('plot'));
   const look = { view: 'map', span: 120, range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
   let session;
@@ -52,15 +52,15 @@
     num('flown', (session.flown / 1000).toFixed(2)); // 途切れても、そこまでの道のりを出し続ける
     const gap = Core.gap(v.pos, session.chaser, t);
     num('gap', gap === null ? '—' : gap > 990 ? '遠い' : String(gap));
-    for (const k of ['rudder', 'rudderCmd']) text($(k), rudderWord(steady[k].push(v[k], t), 1));
-    for (const k of ['elevator', 'elevatorCmd']) text($(k), elevatorWord(steady[k].push(v[k], t), 1));
+    num('rudder', rudderWord(steady.rudder.push(v.rudder, t), 1)); // 舵角。入力は、一覧とグラフに出す
+    num('elevator', elevatorWord(steady.elevator.push(v.elevator, t), 1));
     text($('link'), `受信 ${reception ?? '—'}%`);
     $('link').classList.toggle('bad', reception !== null && reception < 80); // 【仮】
     const rec = $('rec');
     text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !v.recording);
     const roll = steady.roll.push(v.roll, t);
-    text($('lean'), `傾き ${roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`}`);
+    num('lean', roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`);
     renderList(v, t);
     plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
@@ -253,7 +253,7 @@
       restart();
       session.step(seconds);
       setLook(more || {});
-      return Object.fromEntries(['notice', 'speed', 'gs', 'alt', 'rpm', 'wind', 'home', 'flown', 'gap', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
+      return Object.fromEntries(['notice', 'speed', 'gs', 'alt', 'rpm', 'wind', 'home', 'flown', 'gap', 'lean', 'rudder', 'elevator', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
     },
   };
 

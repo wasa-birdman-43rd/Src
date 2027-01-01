@@ -125,17 +125,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #wind i:empty { display: none; }
 #stage[data-layout="chase"] .low { padding: calc(var(--u) * 0.8) calc(var(--u) * 1.5); }
 #stage[data-layout="chase"] #gs.long b { font-size: calc(var(--u) * 13); line-height: 1.24; }
-#stage[data-layout="chase"] .low p { font-size: calc(var(--u) * 4.4); }
+#stage[data-layout="chase"] .low p { font-size: calc(var(--u) * 4.2); gap: calc(var(--u) * 1); }
+#stage[data-layout="chase"] .low small { font-size: calc(var(--u) * 3.3); }
 #stage[data-layout="chase"] .low b { font-size: calc(var(--u) * 8.2); line-height: 1.15; white-space: nowrap; }
 #stage[data-layout="chase"] #speed:has(small:not([hidden])) em { display: none; }
-/* 舵角と入力を上下に並べて、そのまま見比べられるようにする */
-#helm { grid-column: 1 / -1; display: grid; grid-template-columns: calc(var(--u) * 15) minmax(0, 9fr) minmax(0, 11fr); align-items: baseline; justify-content: stretch; padding-block: calc(var(--u) * 0.8); }
-#helm p { font-size: calc(var(--u) * 4.8); gap: calc(var(--u) * 1); }
-#helm small { margin: 0; font-size: calc(var(--u) * 2.9); font-weight: 600; }
-#helm b { font-size: calc(var(--u) * 8.6); line-height: 1.05; text-align: left; white-space: nowrap; letter-spacing: 0; }
-#helm p:nth-of-type(5) ~ b { font-size: calc(var(--u) * 7); font-weight: 700; }
-#stage[data-layout="chase"] #strip { grid-template-columns: minmax(0, 38fr) minmax(0, 32fr) minmax(0, 30fr); height: calc(var(--u) * 10); }
-#stage[data-layout="chase"] #strip > * { font-size: calc(var(--u) * 5); padding-inline: calc(var(--u) * 2) 0; }
+#stage[data-layout="chase"] #strip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: calc(var(--u) * 10); }
 #stage[data-layout="chase"] #rpm b { font-size: calc(var(--u) * var(--d)); line-height: 0.95; padding: 0; }
 
 /* ---- 横向き：左に地図、右に数字 ---- */
@@ -233,8 +227,8 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#graphs, #data) { margin-bottom: 38px; }
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) #foot { left: 0; right: 0; bottom: 0; height: 38px; padding: 3px 8px 1px; background: #fff; justify-content: end; }
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]):not([data-notice=""]) :is(#graphs, #data) { margin-top: calc(var(--u) * 22.6); }
-/* 舵角はグラフと一覧の上の方にもあるので、その分を広く使う */
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) #helm { display: none; }
+/* 傾きと舵角は、グラフと一覧にもあるので、その分を広く使う */
+.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#lean, #rudder, #elevator) { display: none; }
 /* 出しているものに使うボタンだけを出す */
 .chase:not(.wide) > #stage:not([data-view="map"]) ~ #desk :is(#plans, #up, #mesh), .chase:not(.wide) > #stage:not([data-view="graph"]) ~ #desk #span { display: none; }
 @media (orientation: portrait) {
