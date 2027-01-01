@@ -13,7 +13,7 @@
     <canvas id="canvas"></canvas>
     <div id="notice" role="status"></div>
     <div id="foot">
-      <div id="tags"><span>偽データ</span><span id="provisional"></span><span id="forecast"></span></div>
+      <div id="tags"><span>偽データ</span><span id="provisional"></span></div>
       <div id="credit"></div>
     </div>
     <i id="unit"></i>
@@ -43,13 +43,11 @@
 <dialog id="settings" aria-label="設定">
   <form method="dialog">
     <div id="list"></div>
-    <div class="foot"><button id="wipe" type="button">軌跡を消す</button><button id="fetch" type="button">予報を取る</button><button>閉じる</button></div>
+    <div class="foot"><button id="wipe" type="button">軌跡を消す</button><button>閉じる</button></div>
   </form>
 </dialog>
 
 <script src="core.js"></script>
-<script src="mesh-sample.js"></script>
-<script src="mesh.js"></script>
 <script src="frame.js"></script>
 <script src="venues.js"></script>
 <!-- 公開しない会場の設定。無ければ読まない。README.mdを参照 -->

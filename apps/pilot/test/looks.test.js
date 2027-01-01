@@ -67,3 +67,12 @@ test('通し：琵琶湖を最後まで飛んでも、禁止区域の知らせ�
   assert.ok(d.done);
   assert.deepEqual(words, ['']);
 });
+
+test('風：どの案でも初めから出し、予報はパイロットの設定に無い', () => {
+  for (const p of Looks.PLANS) assert.equal(Looks.planOf(p.key).wind, '1');
+  assert.ok(!Looks.SETTINGS.some((s) => s.key === 'mesh'));
+  // 風を初めは消していた版で残った設定
+  const old = Looks.clean({ ...Looks.planOf('4'), color: 'dark', wind: '0', mesh: '1' });
+  assert.deepEqual(old, { ...Looks.planOf('4'), color: 'dark' });
+  assert.equal(Looks.clean({ ...Looks.planOf('4'), wind: '0' }).wind, '0', '今の版で消した設定は残る');
+});

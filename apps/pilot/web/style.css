@@ -150,7 +150,7 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 #settings label:has(:checked) { background: #0b0f14; color: #fff; }
 #settings label:has(:focus-visible) { outline: 3px solid #ffb000; }
 #settings label:has(:disabled) { opacity: 0.4; }
-#settings .foot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; position: sticky; bottom: -8px; background: #fff; padding: 2px 0; }
+#settings .foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: sticky; bottom: -8px; background: #fff; padding: 2px 0; }
 
 @media (min-width: 760px) and (min-height: 561px) {
   body { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 340px; }

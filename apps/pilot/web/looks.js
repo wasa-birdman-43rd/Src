@@ -8,12 +8,11 @@
     { key: 'color', name: '色', list: [['light', '明るい'], ['dark', '暗い']] },
     { key: 'alt', name: '高度', list: [['1', '出す'], ['0', '消す']] },
     { key: 'rpm', name: '回転数', list: [['1', '出す'], ['0', '消す']] },
-    { key: 'wind', name: '風', list: [['0', '消す'], ['1', '出す']] },
-    { key: 'mesh', name: '風の予報', list: [['0', '消す'], ['1', '出す']] },
+    { key: 'wind', name: '風', list: [['1', '出す'], ['0', '消す']] },
     { key: 'warn', name: '区域の知らせ', list: [['in', '中だけ'], ['near', '近くでも']] },
     { key: 'voice', name: '区域の声', list: [['0', '切'], ['1', '入']] },
   ];
-  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '0', mesh: '0', warn: 'in', voice: '0' };
+  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '1', warn: 'in', voice: '0' };
   const APART = ['warn', 'voice']; // 見た目の案に含めない設定
   const PLANS = [
     { key: '1', name: '地図', about: '地図を大きくし、進む向きを上にする', set: {} },
@@ -26,6 +25,7 @@
   // 残しておいた設定を読む。知らない項目と値は使わない。
   const clean = (saved) => {
     const s = planOf('1');
+    if (saved?.mesh) saved = { ...saved, wind: '1' }; // 風を初めは消していた版の設定。読み直して、風を出す
     for (const { key, list } of SETTINGS) if (saved && list.some(([v]) => v === saved[key])) s[key] = saved[key];
     return s;
   };

@@ -5,7 +5,6 @@
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
   let session;
-  const forecast = new Forecast();
   let from = null; // 速度をどちらで測ったか
 
   // ---- 設定 ----
@@ -121,9 +120,7 @@
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, look, u });
-    text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
-    text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit : ''));
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, look, u });
   }
 
   function restart() {
@@ -140,7 +137,7 @@
     map.setSite(site, Field);
     text($('provisional'), site.venue.provisional);
     for (const k of Object.values(steady)) k.push(null, session.now); // 前の会場の値と混ぜない
-    forecast.open(site.venue, session.now);
+    text($('credit'), Lake.credit);
   }
 
   // ---- 操作 ----
@@ -150,12 +147,6 @@
   // 外側を押したら閉じる。onclickがfalseを返すと中の操作まで取り消されるので、値を返さない。
   $('settings').onclick = (e) => {
     if (e.target === $('settings')) $('settings').close();
-  };
-  $('fetch').onclick = async () => {
-    text($('fetch'), '取得中');
-    const done = await forecast.load();
-    text($('fetch'), done || '予報を取る');
-    setLook(done ? look : { ...look, mesh: '1' });
   };
   $('wipe').onclick = () => session.trail.clear();
   $('only').onclick = () => {
