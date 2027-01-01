@@ -33,7 +33,7 @@ inline std::uint16_t crc16(std::string_view text) {
 class LineReader {
   public:
     // 改行が来たら、それまでの1行を返す。次に呼ぶまで使える。長すぎる行は空にして返す。
-    std::optional<std::string_view> push(char c) {
+    [[nodiscard]] std::optional<std::string_view> push(char c) {
         if (c != '\n') {
             if (size_ <= kMaxLine) buffer_[size_++] = c;
             return std::nullopt;
@@ -54,7 +54,7 @@ struct Request {
 };
 
 // 要求でない行（ログなど）と、CRCが合わない行には、nulloptを返す。
-inline std::optional<Request> parse_request(std::string_view line) {
+[[nodiscard]] inline std::optional<Request> parse_request(std::string_view line) {
     if (line.size() < 6 || line.front() != '$' || line[line.size() - 5] != '*') return std::nullopt;
     const std::string_view body = line.substr(1, line.size() - 6);
 

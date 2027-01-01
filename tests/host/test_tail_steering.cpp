@@ -64,9 +64,9 @@ struct Tail {
             if (++ticks % 2 == 0) {
                 if (cockpit.alive) {
                     ++cockpit.stick.sequence;
-                    steering.on_stick(cockpit.stick, world.now);
+                    (void)steering.on_stick(cockpit.stick, world.now);
                 }
-                if (cockpit.alive && cockpit.trim_alive) steering.on_trim(cockpit.trim);
+                if (cockpit.alive && cockpit.trim_alive) (void)steering.on_trim(cockpit.trim);
             }
             const Output output = steering.step(world.now);
             restart_required |= output.restart_required;
@@ -264,9 +264,9 @@ void test_rejected_commands() {
     Steering tail(frozen.retained);
     tail.begin(kSettings, false, 0);
     for (int i = 0; i < kAxisCount; ++i) tail.on_servo_reply(i, frozen.servo[i]);
-    tail.on_trim({{0, 0}});
+    (void)tail.on_trim({{0, 0}});
     for (TimeUs now = 0; now <= 400'000; now += kPeriod) {
-        tail.on_stick({{0, 0}, {true, true}, 7}, now);
+        (void)tail.on_stick({{0, 0}, {true, true}, 7}, now);
         tail.step(now);
     }
     check(tail.phase(kRudder) == AxisPhase::kReturning, "番号が進まない指令では、途絶を防げない");
@@ -443,6 +443,28 @@ void test_trim_estimate() {
     check(std::abs(elevator_after(180) - 180) <= 1, "0.3 s待ち、位置からトリムを推定する");
     check(std::abs(elevator_after(900) - 230) <= 1 && std::abs(elevator_after(-500) - 30) <= 1,
           "推定を、発進時のトリムの±100目盛りに収める");
+
+    {
+        World world;
+        world.servo_powered[kRudder] = false;
+        Cockpit cockpit;
+        cockpit.trim_alive = false;
+        Tail tail(world, false, kSettings, false);
+        tail.can_read_servo = true;
+        cockpit.stick.stick[kElevator] = 5000;
+        tail.run(cockpit, 280'000);
+        const bool waited = !tail.sent;
+        tail.run(cockpit, 1'000'000);
+        check(waited && std::abs(world.servo[1] - (8000 - 200 - 30)) <= 1 &&
+                  tail.steering.phase(kRudder) == AxisPhase::kWaiting,
+              "片方のサーボが起動時から無応答でも、もう片方は動かす");
+        world.servo[kRudder] = 6900;
+        world.servo_powered[kRudder] = true;
+        tail.forget_steps();
+        tail.run(cockpit, 1'000'000);
+        check(std::abs(world.servo[kRudder] - 7500) <= 1 && tail.moved_gently(),
+              "無応答だったサーボも、返信が来れば、発進時のトリムへ制限して動く");
+    }
 
     World world;
     Cockpit cockpit;

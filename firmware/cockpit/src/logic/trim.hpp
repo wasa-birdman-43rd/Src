@@ -54,7 +54,7 @@ class Trim {
 
     // Tailが持っているトリムを受けた。起動してから最初の1回だけ採用する。
     // usableは、Tailが「トリム有効」か「発進時のトリム」を示しているときだけtrueにする。
-    bool on_readback(int trim, bool usable);
+    [[nodiscard]] bool on_readback(int trim, bool usable);
 
     // 送るトリムを返す。Tailの値を採用するまではnulloptで、0x021を送らない。
     std::optional<std::int16_t> step(bool up_pressed, bool down_pressed, TimeUs now);

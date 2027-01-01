@@ -123,12 +123,15 @@ void Steering::estimate_trim_if_needed(const Settings& settings, bool fresh, Tim
     }
     if (!waiting_trim_since_) waiting_trim_since_ = now;
     if (now - *waiting_trim_since_ < kTrimWaitUs) return;
-    if (!axes_[kRudder].position_known || !axes_[kElevator].position_known) return;
+    // 返信の無いサーボは待たない。もう片方の舵まで動かせなくなる（2027-01-01決定）。
+    for (const Axis& axis : axes_) {
+        if (!axis.position_known && axis.missed < kServoFaultCount) return;
+    }
 
     for (int i = 0; i < kAxisCount; ++i) {
         const AxisSettings& s = settings.axis[i];
-        if (s.trim_range == 0) {
-            trim_[i] = 0;
+        if (s.trim_range == 0 || !axes_[i].position_known) {
+            trim_[i] = s.launch_trim;
             continue;
         }
         const int stick = command_.valid[i] ? command_.stick[i] : 0;

@@ -71,8 +71,8 @@ class Steering {
     void on_servo_reply(int axis, std::optional<int> position);
 
     // 受けた指令。使わずに捨てたらfalseを返す。
-    bool on_stick(const StickCommand& command, TimeUs received_at);
-    bool on_trim(const TrimCommand& command);
+    [[nodiscard]] bool on_stick(const StickCommand& command, TimeUs received_at);
+    [[nodiscard]] bool on_trim(const TrimCommand& command);
 
     // 操舵の周期ごとに呼ぶ。
     Output step(TimeUs now);

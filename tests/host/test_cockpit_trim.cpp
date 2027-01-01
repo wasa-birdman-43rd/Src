@@ -20,7 +20,7 @@ struct Panel {
     explicit Panel(const TrimSettings& settings = kDefaultTrim, bool adopt = true) {
         trim.begin(settings, now);
         run(50);
-        if (adopt) trim.on_readback(0, true);
+        if (adopt) (void)trim.on_readback(0, true);
         run(5);
     }
 
@@ -149,7 +149,7 @@ void test_stuck() {
 void test_start() {
     Trim trim;
     trim.begin(kDefaultTrim, 0);
-    trim.on_readback(0, true);
+    (void)trim.on_readback(0, true);
     std::optional<std::int16_t> value;
     TimeUs now = 0;
     const auto run = [&](bool up, int ms) {
@@ -166,7 +166,7 @@ void test_start() {
     Panel holding(kDefaultTrim, false);
     holding.down = true;
     holding.run(1000);
-    holding.trim.on_readback(0, true);
+    (void)holding.trim.on_readback(0, true);
     holding.run(1000);
     check(holding.value == 0, "下げるボタンも、採用の前から押していたら使わない");
     waiting.up = true;

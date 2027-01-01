@@ -54,7 +54,7 @@ void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
 
 void steering_task(void*) {
     static tail::IcsUart uart;
-    uart.begin();  // 失敗したら、返信が無いときと同じ扱いになる
+    uart.begin();
     static tail::Steering steering(retained);
     steering.begin(stored ? std::optional(stored->value) : std::nullopt,
                    platform::restarted_by_fault(), esp_timer_get_time());

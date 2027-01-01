@@ -59,12 +59,12 @@ class Task {
         task->function_(task->argument_);
     }
 
-    TaskFunction_t function_;
-    void* argument_;
-    TaskHandle_t handle_;
+    TaskFunction_t function_ = nullptr;
+    void* argument_ = nullptr;
+    TaskHandle_t handle_ = nullptr;
     std::atomic<bool> watched_ = false;
-    StaticTask_t control_;
-    StackType_t stack_[kStackBytes];
+    StaticTask_t control_ = {};
+    StackType_t stack_[kStackBytes] = {};
 };
 
 // 今のタスクを、周期ごとにworkを呼ぶループにする。戻らない。
@@ -92,7 +92,7 @@ void monitor_task(void* beats) {
 }
 
 // 内蔵のタスクWDTを始める。見張るのは Task で始めたタスクだけで、アイドルタスクは含めない。
-inline bool start_task_watchdog() {
+[[nodiscard]] inline bool start_task_watchdog() {
     const esp_task_wdt_config_t config = {
         .timeout_ms = kTaskWatchdogMs, .idle_core_mask = 0, .trigger_panic = true};
     return esp_task_wdt_init(&config) == ESP_OK;
