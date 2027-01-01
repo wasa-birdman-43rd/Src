@@ -270,8 +270,7 @@ void test_start() {
 
 // 速い操作（1秒に片側の幅の40倍）と、雑音を含む静止。
 void test_no_false_alarm() {
-    Cockpit cockpit;
-    cockpit.run(600);
+    Cockpit cockpit = ready_cockpit();
     unsigned noise = 1;
     bool clean = true;
     cockpit.each_ms = [&] {
@@ -304,9 +303,8 @@ void test_wiring_faults() {
         for (int axis = 0; axis < kAxisCount; ++axis) {
             for (double from = 0; from <= 1.001; from += 0.05) {
                 for (double speed : {0.0, 1.0, -1.0, 8.0, -8.0}) {  // 1秒に動く全幅の倍数
-                    Cockpit cockpit;
+                    Cockpit cockpit = ready_cockpit();
                     Joystick& stick = cockpit.stick[axis];
-                    cockpit.run(600);
                     int peak = 0;
                     const auto follow = [&] {
                         const double position = stick.position;
@@ -365,8 +363,7 @@ void test_wiring_faults() {
 }
 
 void test_recovery() {
-    Cockpit cockpit;
-    cockpit.run(600);
+    Cockpit cockpit = ready_cockpit();
     cockpit.move(kRudder, 0.8);
     cockpit.run(600);
     cockpit.stick[kRudder].wiring = Wiring::kOpenWiper;
@@ -403,8 +400,7 @@ void test_single_glitch() {
     for (double speed : {0.0, 2.0, 20.0, 40.0}) {  // 1秒に動く量（片側の幅の倍数）
         for (int code : {0, 20000, 65535}) {
             for (int phase = 0; phase < 20; ++phase) {
-                Cockpit cockpit;
-                cockpit.run(600);
+                Cockpit cockpit = ready_cockpit();
                 const double amplitude = speed > 0 ? 0.45 : 0;
                 cockpit.each_ms = [&] {
                     const double t = (cockpit.now - 600'000) / 1e6;
@@ -450,8 +446,7 @@ void test_loose_wiper() {
                            Gap{2, 5, 1, 2}, Gap{1, 3, 5, 15}, Gap{1, 50, 1, 20}}) {
         for (const double position : {0.1, 0.3, 0.5, 0.7}) {
             for (int i = 0; i < 20; ++i, ++cases) {
-                Cockpit cockpit;
-                cockpit.run(600);
+                Cockpit cockpit = ready_cockpit();
                 cockpit.move(kRudder, position);
                 cockpit.run(600);
                 const int before = cockpit.command.stick[kRudder];
@@ -478,8 +473,7 @@ void test_loose_wiper() {
     bool confirmed = true;
     for (const int code : {20000, 35000, 65535}) {
         for (const int period : {10, 20, 40}) {
-            Cockpit cockpit;
-            cockpit.run(600);
+            Cockpit cockpit = ready_cockpit();
             int ms = 0;
             cockpit.disturb = [&](AdcCycle& cycle) {
                 if (ms++ % period == 0) {
@@ -494,8 +488,7 @@ void test_loose_wiper() {
 }
 
 void test_hold_value() {
-    Cockpit cockpit;
-    cockpit.run(600);
+    Cockpit cockpit = ready_cockpit();
     // 保持する値は、候補が立つ10 ms前に出していた値（フィルタの後）。
     float history[2000] = {};
     int ms = 0;
@@ -518,8 +511,7 @@ void test_hold_value() {
     // 解除の直後にもう一度異常が来ても、候補の前の古い値を出さない。
     bool fresh = true;
     for (const int fault_ms : {20, 300}) {
-        Cockpit c;
-        c.run(600);
+        Cockpit c = ready_cockpit();
         c.disturb = [&](AdcCycle& cycle) { cycle.bad_frames = 0b111; };
         for (int i = 0; i < fault_ms; ++i) {
             c.stick[kRudder].position += 0.3 / fault_ms;
@@ -536,8 +528,7 @@ void test_hold_value() {
     check(fresh, "候補の後は、古い値を混ぜない");
 
     // 変化率だけで分かる故障。窓とRTNは正常のまま、値が跳ぶ。
-    Cockpit jump;
-    jump.run(600);
+    Cockpit jump = ready_cockpit();
     jump.disturb = [&](AdcCycle& cycle) { cycle.code[kRudderWiper] = calibrate(0.7).wiper; };
     jump.tick();
     check(jump.input.axis[kRudder].fault == InputFault::kJump,
@@ -545,8 +536,7 @@ void test_hold_value() {
 
     // 窓とRTNは、ゆっくり外れても分かる。
     const auto creep = [](AdcResult index, int per_ms, int ms) {
-        Cockpit c;
-        c.run(600);
+        Cockpit c = ready_cockpit();
         c.move(kRudder, per_ms < 0 ? 0 : 1);
         c.run(100);
         int offset = 0;
@@ -570,8 +560,7 @@ void test_hold_value() {
 
 void test_adc_faults() {
     const auto phase_after = [](auto disturb, int ms) {
-        Cockpit cockpit;
-        cockpit.run(600);
+        Cockpit cockpit = ready_cockpit();
         const TimeUs start = cockpit.now;
         cockpit.disturb = [&](AdcCycle& cycle) {
             disturb(cycle, static_cast<int>((cockpit.now - start) / 1000) - 1);
@@ -680,8 +669,7 @@ void test_adc_faults() {
 }
 
 void test_stall() {
-    Cockpit cockpit;
-    cockpit.run(600);
+    Cockpit cockpit = ready_cockpit();
     cockpit.move_both(0.8);
     cockpit.run(1000);
     const int before = cockpit.command.stick[kRudder];
@@ -696,8 +684,7 @@ void test_stall() {
               !cockpit.command.valid[kElevator],
           "100 ms続いたら、両軸を0にする");
 
-    Cockpit brief;
-    brief.run(600);
+    Cockpit brief = ready_cockpit();
     brief.adc_running = false;
     brief.run(40);
     brief.adc_running = true;
@@ -705,8 +692,7 @@ void test_stall() {
     const bool held = brief.is(AxisPhase::kHolding);
     brief.run(30);
     check(held && brief.is(AxisPhase::kActive), "短く止まって戻ったら、50 msの正常で解除する");
-    Cockpit edge;
-    edge.run(600);
+    Cockpit edge = ready_cockpit();
     edge.adc_running = false;
     edge.run(60);
     edge.adc_running = true;
@@ -803,8 +789,7 @@ void test_sender() {
 }
 
 void test_late_steps() {
-    Cockpit cockpit;
-    cockpit.run(600);
+    Cockpit cockpit = ready_cockpit();
     cockpit.move(kRudder, 1);
     const int before = cockpit.command.stick[kRudder];
     cockpit.steering_running = false;

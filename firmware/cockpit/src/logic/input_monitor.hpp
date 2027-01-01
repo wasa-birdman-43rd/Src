@@ -66,9 +66,8 @@ struct AxisInput {
 };
 
 struct InputState {
-    bool started = false;      // ADCの初期化が終わり、検査を始めた
     bool settings_ok = false;  // falseなら、RAM上の設定が壊れている
-    TimeUs updated_at = 0;
+    TimeUs updated_at = 0;     // 検査を始める前は0
     AxisInput axis[kAxisCount];
 };
 

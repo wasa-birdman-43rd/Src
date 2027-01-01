@@ -77,7 +77,7 @@ python tools/board_usb.py COM5 status
 
 ### 舵を1台ずつ動かす（整備モード）
 
-Tailだけの機能です。**実機では何も確かめていません。最初は、サーボを舵面から外して試してください。** 機構の当たる位置はまだ決まっていないので、ソフトはそこで止まりません。
+Tailだけの機能です。**実機では何も確かめていません。最初は、[実機で初めて動かす手順](https://github.com/wasa-birdman-43rd/Docs/blob/main/tests/steering_first_run.md) の順に、サーボを舵面から外して試してください。サーボをつなぐときは、USBを抜いて電池をつなぎ、その後でUSBをつなぎます。** 機構の当たる位置はまだ決まっていないので、ソフトはそこで止まりません。
 
 ```sh
 python tools/board_usb.py COM5 maint

@@ -291,8 +291,8 @@ extern "C" void app_main() {
             const bool recording = recording_now(sd_log_status(), now);
             const bool all_ok = recording && values.imu_ok && values.diff_pressure_ok &&
                                 values.pressure_ok && values.altitude_ok;
-            gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), recording && i / 50 % 2);
-            gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), !all_ok);
+            board::set_level(board::pin::kLedStat, recording && i / 50 % 2);
+            board::set_level(board::pin::kLedError, !all_ok);
         }
         if (i % 100 == 0) {
             const SdStatus sd = sd_log_status();

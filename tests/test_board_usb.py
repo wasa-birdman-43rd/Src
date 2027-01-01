@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """PC側のUSB通信を確かめる。行の文字列は、tests/host/test_usb_line.cpp と同じものを使う。"""
 
+import contextlib
 import copy
+import io
 import re
 import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import board_usb  # noqa: E402
@@ -231,8 +234,18 @@ class WriteSettingsTest(unittest.TestCase):
             ("", "y"),
             (self.text, "n"),
         ):
+            self.shown.clear()
             self.assertEqual(self.write(text, answer), 1)
+            self.assertTrue(self.shown)  # 書き込まなかった理由
         self.assertNotIn("maint_enter", self.board.commands)
+
+    def test_wrong_file(self):
+        for command, name in (("write", "存在しない.txt"), ("write", None), ("get", __file__)):
+            arguments = ["board_usb.py", "COM5", command] + ([name] if name else [])
+            with mock.patch("sys.argv", arguments), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    board_usb.main()
+            self.assertEqual(stopped.exception.code, 2)
 
     def test_number(self):
         for written in ("07550", "+7550", "７５５０"):

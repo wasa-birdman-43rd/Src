@@ -9,11 +9,11 @@
 
 namespace tail {
 
-using core::is_normalized;
 using core::kAxisCount;
 using core::kElevator;
 using core::kRudder;
 using core::TimeUs;
+using protocol::is_normalized;
 
 // ICSで指令できる位置の範囲。0を送るとサーボが脱力するので、範囲外は送らない。
 inline constexpr int kIcsMin = 3500;

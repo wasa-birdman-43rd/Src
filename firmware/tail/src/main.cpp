@@ -52,13 +52,13 @@ struct ServoState {
 } servo_state[core::kAxisCount];
 
 platform::RequestBox<tail::MaintenanceRequest> maintenance_requests;
-std::atomic<bool> in_maintenance = false;
 
 // 操舵のタスクが書く。
 struct SteeringStatus {
     tail::AxisPhase phase[core::kAxisCount];
     tail::TrimSource trim_source;
     std::int16_t elevator_trim;
+    bool in_maintenance;
 };
 platform::Latest<SteeringStatus> latest_steering;
 
@@ -76,9 +76,9 @@ void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
 
 // 届いた指令を渡し、持っているトリムを10 Hzで知らせる。10 msごとに呼ぶ。
 void exchange(tail::Steering& steering, core::TimeUs now) {
-    // 結果は見ない。使えない指令は捨てられ、届かなかったのと同じ扱いになる。
-    if (const auto trim = can.take<protocol::Trim>()) (void)steering.on_trim(trim->message);
+    if (const auto trim = can.take<protocol::Trim>()) steering.on_trim(trim->message);
     if (const auto stick = can.take<protocol::Stick>()) {
+        // 結果は見ない。同じ番号の指令は捨てられ、届かなかったのと同じ扱いになる。
         (void)steering.on_stick(stick->message, stick->at);
     }
     can.recover_if_stuck(now);
@@ -112,13 +112,14 @@ void steering_task(void*) {
             return maintenance.handle(request, now);
         });
         if (maintenance.restart_required(now)) esp_restart();
-        in_maintenance = steering.holding();
         const tail::Output output = steering.step(now);
         // 残したRAMの値を次の起動で使えるように、パニックとして再起動する（2027-01-01決定）。
         if (output.restart_required) esp_system_abort("settings corrupted");
-        latest_steering.write({{steering.phase(core::kRudder), steering.phase(core::kElevator)},
-                               steering.trim_source(),
-                               steering.trim(core::kElevator)});
+        latest_steering.write(
+            {.phase = {steering.phase(core::kRudder), steering.phase(core::kElevator)},
+             .trim_source = steering.trim_source(),
+             .elevator_trim = steering.trim(core::kElevator),
+             .in_maintenance = steering.holding()});
         if (!platform::restarted_by_fault() && now < kServoPowerUpUs) return;
         for (int i = 0; i < core::kAxisCount; ++i) {
             talk_to_servo(uart, steering, i, output.position[i]);
@@ -144,7 +145,7 @@ void add_status(usb::Reply& reply) {
     const auto& [rudder, elevator] = servo_state;
     reply.add("watchdog", steering_control.watched() && monitor_control.watched());
     reply.add("settings", settings_state());
-    reply.add("maintenance", in_maintenance);
+    reply.add("maintenance", steering.in_maintenance);
     reply.add("rudder_state", kPhaseNames[static_cast<int>(steering.phase[core::kRudder])]);
     reply.add("elevator_state", kPhaseNames[static_cast<int>(steering.phase[core::kElevator])]);
     reply.add("trim", steering.elevator_trim);
@@ -170,7 +171,7 @@ bool error_led() {
         error |= phase != tail::AxisPhase::kNormal && phase != tail::AxisPhase::kCatchUp;
         error |= servo_state[i].fault;
     }
-    return error || in_maintenance;
+    return error || steering.in_maintenance;
 }
 
 }  // namespace
@@ -197,8 +198,8 @@ extern "C" void app_main() {
     board::drive(board::pin::kLedStat, false);
     board::drive(board::pin::kLedError, false);
     for (unsigned i = 0;; ++i) {
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), error_led());
+        board::set_level(board::pin::kLedStat, i / 50 % 2);
+        board::set_level(board::pin::kLedError, error_led());
         usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

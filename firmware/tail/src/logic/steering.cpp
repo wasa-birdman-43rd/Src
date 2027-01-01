@@ -81,9 +81,6 @@ void Steering::on_servo_reply(int index, std::optional<int> position) {
 }
 
 bool Steering::on_stick(const protocol::Stick& command, TimeUs received_at) {
-    for (std::int16_t stick : command.stick) {
-        if (!is_normalized(stick)) return false;
-    }
     // 番号が戻るのは、Cockpitの再起動で起きるので受け入れる。同じ番号だけを捨てる。
     if (command_ && command.sequence == command_->sequence) return false;
     command_ = command;
@@ -91,10 +88,7 @@ bool Steering::on_stick(const protocol::Stick& command, TimeUs received_at) {
     return true;
 }
 
-bool Steering::on_trim(const protocol::Trim& command) {
-    for (std::int16_t trim : command.trim) {
-        if (!is_normalized(trim)) return false;
-    }
+void Steering::on_trim(const protocol::Trim& command) {
     for (int i = 0; i < kAxisCount; ++i) {
         // 途絶の間に変わった値や、推定した値と違う値が届いたときは、舵を急に動かさない。
         // 指令が無ければ、次の周期に、新しいトリムへ戻し直す。
@@ -104,7 +98,6 @@ bool Steering::on_trim(const protocol::Trim& command) {
     }
     trim_source_ = TrimSource::kReceived;
     trim_sequence_ = command.sequence;
-    return true;
 }
 
 protocol::TailTrim Steering::trim_report() const {
@@ -180,16 +173,20 @@ std::optional<std::int16_t> Steering::step_axis(const AxisSettings& s, int index
             position = move_toward(position, target, catch_up_change(s, elapsed));
             if (position == target) axis.phase = AxisPhase::kNormal;
             break;
-        case AxisPhase::kReturning:
-            if (elapsed >= axis.return_remaining) {
-                position = target;
-                axis.phase = AxisPhase::kAtTrim;
+        case AxisPhase::kReturning: {
+            // 残りの時間で着くように動かす。途中でトリムが変わっても、そのまま追える。
+            // 上下限の外の遠い所から始まったときも、追いつき中の速さは超えない。
+            float change = catch_up_change(s, elapsed);
+            if (elapsed < axis.return_remaining) {
+                change =
+                    std::min(change, std::abs(target - position) * elapsed / axis.return_remaining);
             } else {
-                // 残りの時間で着くように動かす。途中でトリムが変わっても、そのまま追える。
-                position += (target - position) * elapsed / axis.return_remaining;
-                axis.return_remaining -= elapsed;
+                axis.phase = AxisPhase::kAtTrim;
             }
+            position = move_toward(position, target, change);
+            axis.return_remaining -= elapsed;
             break;
+        }
         case AxisPhase::kAtTrim:
             position = move_toward(position, target, catch_up_change(s, elapsed));
             break;

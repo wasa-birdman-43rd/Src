@@ -65,7 +65,7 @@ struct Tail {
                     ++cockpit.stick.sequence;
                     (void)steering.on_stick(cockpit.stick, world.now);
                 }
-                if (cockpit.alive && cockpit.trim_alive) (void)steering.on_trim(cockpit.trim);
+                if (cockpit.alive && cockpit.trim_alive) steering.on_trim(cockpit.trim);
             }
             const Output output = steering.step(world.now);
             restart_required |= output.restart_required;
@@ -204,6 +204,16 @@ void test_normal_and_timeout() {
     check(at(outside, 7500, 7740) && from_outside.moved_gently(),
           "上下限の外から始まっても、変化率を制限して中へ戻る");
 
+    World far;  // Cockpitは電源を入れた直後で、操縦桿の中立を待っている
+    far.servo[0] = kIcsMin;
+    far.servo[1] = kIcsMax;
+    Cockpit waiting = cockpit;
+    waiting.stick.valid[kRudder] = waiting.stick.valid[kElevator] = false;
+    Tail from_far(far, false);
+    from_far.run(waiting, 3'000'000);
+    check(at(far, 7500, 7740) && from_far.moved_gently(),
+          "指令が無効のまま、遠くからトリムの位置へ戻るときも、変化率を制限する");
+
     cockpit.stick.stick[kRudder] = 10000;
     cockpit.stick.stick[kElevator] = -10000;
     tail.run(cockpit, 2 * kPeriod);
@@ -264,16 +274,13 @@ void test_rejected_commands() {
     const bool newer = steering.on_stick(stick, 0);
     stick.sequence = 0;
     check(newer && steering.on_stick(stick, 0), "番号が戻っても受け入れる");
-    stick = {{10001, 0}, {true, true}, 1};
-    check(!steering.on_stick(stick, 0) && !steering.on_trim({{0, -10001}, 0}),
-          "範囲外の指令を捨てる");
 
     // 同じ指令が届き続けても、途絶とみなす。
     World frozen;
     Steering tail(frozen.retained);
     tail.begin(kSettings, false, 0);
     for (int i = 0; i < kAxisCount; ++i) tail.on_servo_reply(i, frozen.servo[i]);
-    (void)tail.on_trim({{0, 0}, 0});
+    tail.on_trim({{0, 0}, 0});
     for (TimeUs now = 0; now <= 400'000; now += kPeriod) {
         (void)tail.on_stick({{0, 0}, {true, true}, 7}, now);
         tail.step(now);

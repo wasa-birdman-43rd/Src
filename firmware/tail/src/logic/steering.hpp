@@ -63,9 +63,10 @@ class Steering {
     // 位置は、舵を動かし始めるときと、返信が戻ったときの出発点にだけ使う。
     void on_servo_reply(int axis, std::optional<int> position);
 
-    // 受けた指令。使わずに捨てたらfalseを返す。
+    // 受けた指令。値の範囲は、取り出すとき（protocol::unpack）に確かめてある。
+    // on_stick() は、前と同じ番号なら使わずにfalseを返す。
     [[nodiscard]] bool on_stick(const protocol::Stick& command, TimeUs received_at);
-    [[nodiscard]] bool on_trim(const protocol::Trim& command);
+    void on_trim(const protocol::Trim& command);
 
     // 0x245で知らせるトリム。受けた値（再起動の前に受けて残した値も含む）が無ければ、
     // 発進時の値を返す。推定した値は知らせない。整備モードの間は、使えない印を付ける。

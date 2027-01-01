@@ -51,11 +51,11 @@ platform::RequestBox<cockpit::MaintenanceRequest> maintenance_requests;
 struct SteeringStatus {
     cockpit::AxisPhase phase[core::kAxisCount];
     std::int16_t stick[core::kAxisCount];
+    bool settings_corrupted;
+    bool in_maintenance;
 };
 platform::Latest<SteeringStatus> latest_steering;
 platform::Latest<core::Sealed<cockpit::StickCommand>> latest_command;
-std::atomic<bool> settings_corrupted = false;
-std::atomic<bool> in_maintenance = false;
 
 constexpr core::TimeUs kTailOkUs = 500'000;  // 仮。0x245（10 Hz）がこの時間届かなければ、消灯する
 
@@ -105,7 +105,6 @@ void steering_task(void*) {
             return maintenance.handle(request, now);
         });
         if (maintenance.restart_required(now)) esp_restart();
-        in_maintenance = steering.stopped();
         if (const unsigned version = active_settings.version(); version != settings_version) {
             // 中立待ちを省けるのは、起動したときだけ。
             const bool skip_neutral = settings_version == 0 && platform::restarted_by_fault();
@@ -116,17 +115,13 @@ void steering_task(void*) {
         core::Sealed<cockpit::StickCommand> sealed{};
         sealed.seal(command);
         latest_command.write(sealed);
-        settings_corrupted = steering.settings_corrupted();
-        SteeringStatus status{};
-        for (int i = 0; i < core::kAxisCount; ++i) {
-            status.phase[i] = steering.phase(i);
-            status.stick[i] = command.stick[i];
-        }
-        latest_steering.write(status);
+        latest_steering.write(
+            {.phase = {steering.phase(core::kRudder), steering.phase(core::kElevator)},
+             .stick = {command.stick[core::kRudder], command.stick[core::kElevator]},
+             .settings_corrupted = steering.settings_corrupted(),
+             .in_maintenance = steering.stopped()});
     });
 }
-
-bool is_pressed(int gpio) { return gpio_get_level(static_cast<gpio_num_t>(gpio)) == 0; }
 
 // 5 msごとに、Tailからの知らせとボタンを読む。操縦桿の指令とトリムは、4回に1回ずつ（50 Hz）送る。
 void exchange(cockpit::Trim& trim, core::TimeUs now) {
@@ -138,8 +133,8 @@ void exchange(cockpit::Trim& trim, core::TimeUs now) {
         heard_at = tail->at;
         trim.on_readback(tail->message);
     }
-    const auto value =
-        trim.step(is_pressed(board::pin::kTrimUp), is_pressed(board::pin::kTrimDown), now);
+    const auto value = trim.step(!board::is_high(board::pin::kTrimUp),
+                                 !board::is_high(board::pin::kTrimDown), now);
 
     can.recover_if_stuck(now);
     const std::uint32_t turn = can_control.count() % 4;
@@ -194,7 +189,7 @@ void add_status(usb::Reply& reply) {
     reply.add("watchdog", input_control.watched() && steering_control.watched() &&
                               can_control.watched() && monitor_control.watched());
     reply.add("settings", settings_state());
-    reply.add("maintenance", in_maintenance);
+    reply.add("maintenance", steering.in_maintenance);
     reply.add("rudder_state", phase(core::kRudder));
     reply.add("elevator_state", phase(core::kElevator));
     reply.add("rudder_fault", kFaultNames[static_cast<int>(rudder.fault)]);
@@ -257,8 +252,7 @@ void handle(const usb::Request& request, usb::Reply& reply) {
     if (request.command == "set") reply.set_result(cockpit::edit(draft, request));
     if (request.command == "cal_capture") {
         // 校正は、実際に使う電池で行う。電池で動いていれば、STがHIGHになる。
-        const bool on_battery =
-            gpio_get_level(static_cast<gpio_num_t>(board::pin::kPowerMuxSt)) == 1;
+        const bool on_battery = board::is_high(board::pin::kPowerMuxSt);
         reply.set_result(cockpit::capture(draft, request, wait_for_average(), on_battery));
     }
     if (request.command == "commit") {
@@ -306,10 +300,10 @@ extern "C" void app_main() {
     for (unsigned i = 0;; ++i) {
         // RAM上の設定が壊れたら、保存したものを読み直す（2026-12-31決定）。
         // 例外（R3）：NVSがメモリを確保する。この間、操舵は0のままにする。
-        if (settings_corrupted) load_settings();
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError), error_led());
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedTailOk), latest_link.read().tail_ok);
+        if (latest_steering.read().settings_corrupted) load_settings();
+        board::set_level(board::pin::kLedStat, i / 50 % 2);
+        board::set_level(board::pin::kLedError, error_led());
+        board::set_level(board::pin::kLedTailOk, latest_link.read().tail_ok);
         usb_service.poll(add_status, handle);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

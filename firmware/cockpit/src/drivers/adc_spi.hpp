@@ -28,6 +28,7 @@ class AdcSpi {
         device.clock_speed_hz = 8'000'000;
         device.spics_io_num = board::pin::kAdcCsN;
         device.queue_size = 1;
+        // 例外（R2）：バスの占有は、portMAX_DELAYしか選べない。ほかに使う部品が無いので、待たない。
         ready_ = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) == ESP_OK &&
                  spi_bus_add_device(SPI2_HOST, &device, &device_) == ESP_OK &&
                  spi_device_acquire_bus(device_, portMAX_DELAY) == ESP_OK;

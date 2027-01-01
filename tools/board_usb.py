@@ -188,6 +188,7 @@ def write_settings(port, text, read=input, show=print):
         wanted[key] = str(int(given[key]))  # 基板が返す形（+や先頭の0が無い半角）にそろえる
     show_changes(current, wanted, show)
     if read("この設定を書き込むか (y/n) ").strip() != "y":
+        show("書き込まなかった")
         return 1
 
     with maintenance(port, show):
@@ -289,8 +290,10 @@ def main():
     )
     parser.add_argument("file", nargs="?", type=Path)
     args = parser.parse_args()
-    if args.command == "write" and not args.file:
-        parser.error("書き込むファイルを指定する")
+    if args.command == "write" and not (args.file and args.file.is_file()):
+        parser.error("書き込むファイルが無い")
+    if args.command != "write" and args.file and args.file.exists():
+        parser.error("同じ名前のファイルがある。上書きしないので、別の名前にする")
     import serial
 
     # DTRとRTSは両方とも有効のまま開く。片方だけを切り替えると、基板が再起動することがある。

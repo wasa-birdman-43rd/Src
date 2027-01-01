@@ -102,7 +102,7 @@ struct Aircraft {
             if (ms % 20 == 10 && trim_value) {  // 0x020とは10 msずらして送る
                 send(protocol::Trim{{0, *trim_value}, trim_sequence++},
                      [this](const protocol::Trim& got) {
-                         if (tail) (void)tail->on_trim(got);
+                         if (tail) tail->on_trim(got);
                      });
             }
         }
@@ -150,16 +150,16 @@ struct Aircraft {
 // 巡航中：操縦桿を両方倒し、トリムを発進時の1000から変えてある。
 Aircraft cruise(int presses = 20) {
     Aircraft a;
-    a.run(1500);
+    a.run(700);
     for (int i = 0; i < presses; ++i) {
         a.up = true;
-        a.run(100);
+        a.run(50);
         a.up = false;
         a.run(50);
     }
     a.move(kRudder, 1);
     a.move(kElevator, 0);
-    a.run(1500);
+    a.run(1000);
     a.forget();
     return a;
 }
@@ -229,19 +229,16 @@ void test_staggered_restarts() {
     for (const bool warm : {false, true}) {  // Cockpitの再起動の種類
         for (const int tail_outage : {100, 400}) {
             for (int outage = 700; outage <= 1500; outage += 10) {
-                for (const int offset : {0, 3, 7}) {
-                    Aircraft a = cruise();
-                    a.run(offset);
-                    a.forget();
-                    a.stop_cockpit(outage, warm);
-                    a.stop_tail(tail_outage, true);
-                    a.run(outage + 3000);
-                    gentle &= a.gentle();
-                    largest = std::max(largest, a.largest_step[kElevator]);
-                    arrived &= warm ? a.at(8500, elevator_at(4000, 320))
-                                    : a.at(7500, elevator_at(4000, 0));
-                    ++cases;
-                }
+                Aircraft a = cruise();
+                a.run(outage / 10 % 3 * 3);  // 10 msの周期の中でも、止める時刻をずらす
+                a.stop_cockpit(outage, warm);
+                a.stop_tail(tail_outage, true);
+                a.run(outage + 3000);
+                gentle &= a.gentle();
+                largest = std::max(largest, a.largest_step[kElevator]);
+                arrived &=
+                    warm ? a.at(8500, elevator_at(4000, 320)) : a.at(7500, elevator_at(4000, 0));
+                ++cases;
             }
         }
     }

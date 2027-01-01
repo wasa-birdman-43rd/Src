@@ -48,7 +48,7 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
     last_step_at_ = now;
 
     // begin()より前に検査した入力は、前の設定によるものなので使わない。
-    const bool started = input.started && input.updated_at > began_at_;
+    const bool started = input.updated_at > began_at_;
     Settings settings{};
     settings_corrupted_ = !settings_.open(settings) || (started && !input.settings_ok);
     for (int i = 0; i < kAxisCount; ++i) {

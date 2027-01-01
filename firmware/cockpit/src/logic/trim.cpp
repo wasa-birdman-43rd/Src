@@ -44,10 +44,9 @@ void Trim::begin(const TrimSettings& settings, TimeUs now) {
 }
 
 void Trim::on_readback(const protocol::TailTrim& held) {
-    const std::int16_t trim = held.trim[kElevator];
-    if (adopted_ || !(held.received || held.launch) || !core::is_normalized(trim)) return;
+    if (adopted_ || !(held.received || held.launch)) return;
     adopted_ = true;
-    value_ = trim;
+    value_ = held.trim[kElevator];
     // 値が決まる前から押していたボタンは、押し直すまで使わない。
     up_.ignore_until_released();
     down_.ignore_until_released();
