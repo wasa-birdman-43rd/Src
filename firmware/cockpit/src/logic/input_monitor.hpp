@@ -15,6 +15,8 @@
 namespace cockpit {
 
 inline constexpr TimeUs kSamplePeriodUs = 1'000;
+
+// 判定の回数、時間、幅は仮。試作で測って決める（Cockpit仕様 §17のOPEN-01〜03、OPEN-14）。
 inline constexpr TimeUs kInputStallUs = 10'000;  // 取込みがこれだけ止まったら、ADC異常の候補
 inline constexpr TimeUs kConfirmUs = 100'000;    // 候補がこれだけ続いたら、異常と確定する
 inline constexpr int kReleaseSamples = 50;       // 候補を解除するまでの、連続した正常の回数
@@ -23,8 +25,8 @@ inline constexpr int kHoldSamples = 10;          // 候補の何回前の値を�
 
 inline constexpr float kWindowMargin = 0.03f * kFullScale;  // 校正の両端から外れてよい量
 inline constexpr float kRtnTolerance = 0.05f;    // RTNの基準値に対する割合。試験の後に0.03へ詰める
-inline constexpr float kMaxRatePerSecond = 100;  // 仮。1秒に動いてよい量（片側の幅の何倍か）
-inline constexpr float kFilterTimeMs = 5;        // 仮。雑音を減らす平滑化の時定数
+inline constexpr float kMaxRatePerSecond = 100;  // 1秒に動いてよい量（片側の幅の何倍か）
+inline constexpr float kFilterTimeMs = 5;        // 雑音を減らす平滑化の時定数
 
 // 1周期に受け取る変換結果。SPIフレームの順（Cockpit仕様 §8.7の表）。
 enum AdcResult : int {
@@ -53,7 +55,7 @@ struct AxisInput {
     float code = 0;         // フィルタを通した値。候補の間は、異常の前の値
     bool candidate = true;  // 異常の候補。起動の直後も、正常を確かめるまで候補とする
     TimeUs candidate_since = 0;
-    InputFault fault = InputFault::kNone;  // 候補になった原因
+    InputFault fault = InputFault::kNone;  // 候補の間に、最後に見つけた異常
     bool neutral = false;                  // 中立付近に続けてある。候補の間は使わない
 };
 
@@ -87,8 +89,8 @@ class InputMonitor {
   private:
     struct Axis {
         NoiseFilter filter;
-        bool has_reference = false;  // 一度でも値を採用したか
-        float reference = 0;         // 最後に採用した値（フィルタの前）
+        bool has_reference = false;  // 一度でも正常な値が来たか
+        float reference = 0;         // 最後の正常な値（フィルタの前）
         TimeUs reference_at = 0;
         float history[kHoldSamples] = {};  // 出した値。次に上書きする場所が最も古い
         int next = 0;
@@ -99,7 +101,7 @@ class InputMonitor {
     bool adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled);
     void step_axis(const AxisSettings& s, int index, const AdcCycle& cycle, bool adc_disturbed,
                    TimeUs fault_at, TimeUs now);
-    void adopt(const AxisSettings& s, int index, float value, TimeUs now);
+    void adopt(const AxisSettings& s, int index, float value);
 
     core::Sealed<Settings> settings_{};
     InputState state_;

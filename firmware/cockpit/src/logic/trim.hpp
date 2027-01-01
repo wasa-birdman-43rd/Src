@@ -7,13 +7,15 @@
 #include <cstdint>
 #include <optional>
 
+#include "core/sealed.hpp"
 #include "settings.hpp"
 
 namespace cockpit {
 
-inline constexpr int kDebounceSamples = 3;       // 仮。同じ値がこの回数続いたら採用する（15 ms）
-inline constexpr TimeUs kLongPressUs = 500'000;  // 長押しとみなすまで
-inline constexpr TimeUs kStuckUs = 3'000'000;    // 固着とみなすまで
+// 仮。Cockpit仕様 §8.12は未凍結。
+inline constexpr int kDebounceSamples = 3;            // 同じ値がこの回数続いたら採用する（15 ms）
+inline constexpr TimeUs kLongPressUs = 500'000;       // 長押しとみなすまで
+inline constexpr TimeUs kStuckUs = 3'000'000;         // 固着とみなすまで
 inline constexpr TimeUs kStuckReleaseUs = 1'000'000;  // 固着を解除するまで離しておく時間
 
 class TrimButton {
@@ -54,7 +56,7 @@ class Trim {
     bool down_stuck() const { return down_.stuck(); }
 
   private:
-    TrimSettings settings_ = kDefaultTrim;
+    core::Sealed<TrimSettings> settings_{};
     TrimButton up_;
     TrimButton down_;
     bool adopted_ = false;

@@ -7,13 +7,14 @@
 namespace cockpit {
 namespace {
 
-// 自己診断の設計値と、許す差（Cockpit仕様 §8.5）。
+// 自己診断の設計値と、許す差（Cockpit仕様 §8.5）。差は仮（OPEN-04）。
 constexpr float kSelfTestDesignA = 0.3377f * kFullScale;
 constexpr float kSelfTestDesignB = 0.6623f * kFullScale;
 constexpr float kSelfTestWide = 0.012f * kFullScale;    // 記録する前
 constexpr float kSelfTestNarrow = 0.004f * kFullScale;  // 記録した後
 constexpr float kGroundLimit = 0.002f * kFullScale;
 
+// 仮（OPEN-14）。
 constexpr int kMaxConsecutiveBad = 3;
 constexpr int kMaxBadInWindow = 10;
 
@@ -103,12 +104,9 @@ bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool 
     return false;
 }
 
-void InputMonitor::adopt(const AxisSettings& s, int index, float value, TimeUs now) {
+void InputMonitor::adopt(const AxisSettings& s, int index, float value) {
     Axis& axis = axes_[index];
     AxisInput& out = state_.axis[index];
-    axis.has_reference = true;
-    axis.reference = value;
-    axis.reference_at = now;
     out.code = axis.filter.update(value);
     axis.history[axis.next] = out.code;
     axis.next = (axis.next + 1) % kHoldSamples;
@@ -135,7 +133,7 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
     } else {
         fault = check_position(s, value, cycle.code[rtn_frame]);
         if (fault == InputFault::kNone && axis.has_reference) {
-            // 候補の間は値を採用しないので、経過時間が延び、許す差も広がる（2026-12-31決定）。
+            // 異常が続く間は経過時間が延び、許す差も広がる。操作中の雑音から戻るため。
             const TimeUs elapsed = std::max(now - axis.reference_at, kSamplePeriodUs);
             const float limit = kMaxRatePerSecond * half_span(s) * elapsed / 1'000'000;
             if (std::abs(value - axis.reference) > limit) fault = InputFault::kJump;
@@ -154,18 +152,22 @@ void InputMonitor::step_axis(const AxisSettings& s, int index, const AdcCycle& c
         return;
     }
 
+    // 候補の間も、正常な値が来るたびに比べる基準を進める。進めないと許す差が広がり続け、
+    // 切れたりつながったりする線の跳びを、正常と数えてしまう。
+    axis.has_reference = true;
+    axis.reference = value;
+    axis.reference_at = now;
+
     if (out.candidate) {
         if (++axis.normal_samples < kReleaseSamples) return;
-        // 長く途切れた後は、古い値を混ぜない。
-        if (!axis.has_reference || now - out.candidate_since >= kConfirmUs) {
-            axis.filter.reset(value);
-            std::fill(std::begin(axis.history), std::end(axis.history), value);
-        }
+        // 候補の前の古い値を混ぜない。
+        axis.filter.reset(value);
+        std::fill(std::begin(axis.history), std::end(axis.history), value);
         out.candidate = false;
         out.fault = InputFault::kNone;
         axis.normal_samples = 0;
     }
-    adopt(s, index, value, now);
+    adopt(s, index, value);
 }
 
 const InputState& InputMonitor::step(const AdcCycle& cycle, TimeUs now) {

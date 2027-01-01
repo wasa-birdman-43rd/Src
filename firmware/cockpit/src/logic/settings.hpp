@@ -29,6 +29,13 @@ struct Point {
     std::uint16_t rtn;    // そのときのRTNの値
 };
 
+// 正常な回路で出る値か。線が切れたり短絡したりしたまま校正すると、外れる。
+// 範囲は仮。計算では、操縦桿の値が80 %FS以下、RTNが6.1〜8.3 %FS（Cockpit仕様 §8.5）。
+inline bool is_plausible(const Point& p) {
+    return p.wiper <= 0.85f * kFullScale && p.rtn >= 0.04f * kFullScale &&
+           p.rtn <= 0.12f * kFullScale;
+}
+
 // すべて16 bitにして、詰め物のバイトを作らない（CRCで検査するため）。
 struct AxisSettings {
     Point low;               // 値が最も小さい端
@@ -47,7 +54,7 @@ struct TrimSettings {
     std::uint16_t step;        // 1回の押下で変わる量
     std::uint16_t per_second;  // 長押しで1秒に変わる量
 };
-inline constexpr TrimSettings kDefaultTrim = {150, 2500};
+inline constexpr TrimSettings kDefaultTrim = {150, 2500};  // 仮
 
 struct Settings {
     AxisSettings axis[kAxisCount];
@@ -57,11 +64,13 @@ struct Settings {
 };
 
 // 校正と操舵感が使えるか。0で埋まった設定（未校正）は不合格になる。
+// 操舵感とトリムの範囲は仮（Docsの maintenance_tool.md §7.4）。
 inline bool is_valid(const AxisSettings& s) {
     const int span = s.high.wiper - s.low.wiper;
     const int lower = s.center.wiper - s.low.wiper;
     const int upper = s.high.wiper - s.center.wiper;
-    return lower >= kMinHalfSpan && upper >= kMinHalfSpan && lower >= 0.4f * span &&
+    return is_plausible(s.low) && is_plausible(s.center) && is_plausible(s.high) &&
+           lower >= kMinHalfSpan && upper >= kMinHalfSpan && lower >= 0.4f * span &&
            lower <= 0.6f * span && (s.direction == 1 || s.direction == -1) &&
            s.smoothing_ms <= 500 && s.deadband <= 1000 && s.gain >= 3000 && s.gain <= 10000 &&
            s.softness <= 6000;

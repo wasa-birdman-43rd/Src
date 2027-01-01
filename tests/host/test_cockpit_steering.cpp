@@ -1,7 +1,6 @@
 // Cockpitの入力の検査、操舵指令、送信の判断を、時刻を進めながら確かめる。
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
 
 #include "check.hpp"
 #include "cockpit_rig.hpp"
@@ -108,6 +107,10 @@ void test_settings() {
               rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper - 14000; }) &&
               rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper; }) &&
               rejects([](AxisSettings& s) { s.high.wiper = s.center.wiper + 13000; }) &&
+              rejects([](AxisSettings& s) {
+                  s.low.wiper = s.center.wiper - 13000;
+                  s.high.wiper = s.center.wiper + 13000;
+              }) &&
               rejects([](AxisSettings& s) { s.direction = 0; }) &&
               rejects([](AxisSettings& s) { s.smoothing_ms = 501; }) &&
               rejects([](AxisSettings& s) { s.deadband = 1001; }) &&
@@ -115,6 +118,33 @@ void test_settings() {
               rejects([](AxisSettings& s) { s.gain = 10001; }) &&
               rejects([](AxisSettings& s) { s.softness = 6001; }),
           "誤った校正と操舵感を断る");
+
+    // 片方の端だけ、配線が故障した状態で校正する。受け入れるなら、飛行中に同じ故障が起きたときに
+    // 0にできなければならない。
+    bool safe = true;
+    int accepted = 0;
+    for (const bool upper : {false, true}) {
+        for (int w = 1; w < static_cast<int>(Wiring::kCount); ++w) {
+            for (const double center : {0.45, 0.5, 0.55}) {
+                const Wiring wiring = static_cast<Wiring>(w);
+                const Ratios end = solve_joystick(upper ? 1 : 0, wiring);
+                Settings settings = make_settings();
+                AxisSettings& s = settings.axis[kRudder];
+                s.center = calibrate(center);
+                (upper ? s.high : s.low) = Point{to_code(end.wiper), to_code(end.rtn)};
+                if (!is_valid(s)) continue;
+                ++accepted;
+                Cockpit cockpit(settings);
+                cockpit.stick[kRudder] = Joystick(center);
+                cockpit.run(600);
+                cockpit.stick[kRudder].wiring = wiring;
+                cockpit.run(500);
+                safe &= cockpit.command.valid[kRudder] == 0;
+            }
+        }
+    }
+    std::printf("     配線が故障したままの校正60通りのうち、受け入れたもの %d通り\n", accepted);
+    check(safe, "配線が故障したまま校正しても、飛行中の同じ故障を見逃さない");
 
     Settings half = make_settings();
     half.axis[kRudder] = {};
@@ -372,6 +402,65 @@ void test_single_glitch() {
     check(survived && steady, "操作中の1回の異常値では、0にせず元へ戻る");
 }
 
+// ワイパの線が、振動で切れたりつながったりする。切れている間の値は、窓の中にあり得る。
+void test_loose_wiper() {
+    unsigned random = 1;
+    const auto pick = [&random](int from, int to) {
+        random = random * 1103515245 + 12345;
+        return from + static_cast<int>((random >> 16) % static_cast<unsigned>(to - from + 1));
+    };
+    struct Gap {
+        int open_min, open_max, good_min, good_max;
+    };
+    bool stopped = true;
+    int largest = 0, cases = 0;
+    for (const Gap& gap : {Gap{2, 2, 1, 1}, Gap{5, 5, 5, 5}, Gap{6, 6, 3, 3}, Gap{1, 3, 1, 5},
+                           Gap{2, 5, 1, 2}, Gap{1, 3, 5, 15}, Gap{1, 50, 1, 20}}) {
+        for (const double position : {0.1, 0.3, 0.5, 0.7}) {
+            for (int i = 0; i < 20; ++i, ++cases) {
+                Cockpit cockpit;
+                cockpit.run(600);
+                cockpit.move(kRudder, position);
+                cockpit.run(600);
+                const int before = cockpit.command.stick[kRudder];
+                cockpit.each_command = [&] {
+                    if (!cockpit.command.valid[kRudder]) return;
+                    largest = std::max(largest, std::abs(cockpit.command.stick[kRudder] - before));
+                };
+                const TimeUs end = cockpit.now + 1'000'000;
+                while (cockpit.now < end && cockpit.command.valid[kRudder]) {
+                    cockpit.stick[kRudder].wiring = Wiring::kOpenWiper;
+                    cockpit.run(pick(gap.open_min, gap.open_max));
+                    cockpit.stick[kRudder].wiring = Wiring::kGood;
+                    cockpit.run(pick(gap.good_min, gap.good_max));
+                }
+                stopped &= !cockpit.command.valid[kRudder];
+            }
+        }
+    }
+    std::printf("     %d通り。0になるまでの指令のずれは最大%d\n", cases, largest);
+    check(stopped, "ワイパの線の接触不良が続いたら、1 s以内に0にする");
+    check(largest <= 300, "0になるまで、誤った指令を出さない");
+
+    // 1回ずつの異常値でも、窓の中か外かによらず、50 msより短い間隔で続けば0にする。
+    bool confirmed = true;
+    for (const int code : {20000, 35000, 65535}) {
+        for (const int period : {10, 20, 40}) {
+            Cockpit cockpit;
+            cockpit.run(600);
+            int ms = 0;
+            cockpit.disturb = [&](AdcCycle& cycle) {
+                if (ms++ % period == 0) {
+                    cycle.code[kRudderWiper] = static_cast<std::uint16_t>(code);
+                }
+            };
+            cockpit.run(300);
+            confirmed &= cockpit.steering.phase(kRudder) == AxisPhase::kFault;
+        }
+    }
+    check(confirmed, "50 msより短い間隔で異常値が続いたら、0にする");
+}
+
 void test_hold_value() {
     Cockpit cockpit;
     cockpit.run(600);
@@ -394,7 +483,8 @@ void test_hold_value() {
               held == cockpit.input.axis[kRudder].code,
           "候補の間は、10 ms前の値を出し続ける");
 
-    // 短い候補の後は、フィルタを続けて使う。長い異常の後は、古い値を混ぜない。
+    // 解除の直後にもう一度異常が来ても、候補の前の古い値を出さない。
+    bool fresh = true;
     for (const int fault_ms : {20, 300}) {
         Cockpit c;
         c.run(600);
@@ -406,9 +496,12 @@ void test_hold_value() {
         c.disturb = nullptr;
         while (c.input.axis[kRudder].candidate) c.tick();
         const float gap = calibrate(0.8).wiper - c.input.axis[kRudder].code;
-        if (fault_ms == 20) check(gap > 5000, "短い候補の後は、フィルタを続けて使う");
-        if (fault_ms == 300) check(std::abs(gap) < 50, "長い異常の後は、古い値を混ぜない");
+        c.disturb = [](AdcCycle& cycle) { cycle.code[kRudderWiper] = 65535; };
+        c.tick();
+        fresh &=
+            std::abs(gap) < 50 && std::abs(calibrate(0.8).wiper - c.input.axis[kRudder].code) < 50;
     }
+    check(fresh, "候補の後は、古い値を混ぜない");
 
     // 変化率だけで分かる故障。窓とRTNは正常のまま、値が跳ぶ。
     Cockpit jump;
@@ -507,14 +600,17 @@ void test_adc_faults() {
               phase_after(set(kSelfTestB, b - 700), 10) == 'A' &&
               phase_after(set(kGroundA, 131), 10) == 'A',
           "自己診断の値が幅の中なら、異常とみなさない");
-    check(phase_after(
-              [](AdcCycle& cycle, int t) {
-                  if (t != 5) return;
-                  cycle.code[kRudderWiper] = 65535;
-                  cycle.bad_frames = 1 << kRudderWiper;
-              },
-              10) == 'A',
-          "異常なフレームの値は使わない");
+    bool ignored = true;
+    for (int frame = 0; frame < kAdcResultCount; ++frame) {
+        ignored &= phase_after(
+                       [frame](AdcCycle& cycle, int t) {
+                           if (t != 5) return;
+                           cycle.code[frame] = 65535;
+                           cycle.bad_frames = static_cast<std::uint16_t>(1 << frame);
+                       },
+                       10) == 'A';
+    }
+    check(ignored, "異常なフレームの値は使わない");
     check(phase_after(set(kSelfTestA, a + 800), 10) == 'H' &&
               phase_after(set(kSelfTestA, a - 800), 10) == 'H' &&
               phase_after(set(kSelfTestB, b + 800), 10) == 'H' &&
@@ -570,18 +666,6 @@ void test_stall() {
     edge.adc_running = true;
     edge.run(45);
     check(edge.is(AxisPhase::kFault), "止まっていた時間も、異常の長さに含める");
-}
-
-// objectの中にある値を探して、1ビット変える。
-template <typename Object, typename Value>
-bool corrupt(Object& object, const Value& value) {
-    auto* bytes = reinterpret_cast<unsigned char*>(&object);
-    for (std::size_t i = 0; i + sizeof(value) <= sizeof(object); ++i) {
-        if (std::memcmp(bytes + i, &value, sizeof(value)) != 0) continue;
-        bytes[i] ^= 1;
-        return true;
-    }
-    return false;
 }
 
 void test_corrupted_settings() {
@@ -690,6 +774,7 @@ int main() {
     test_wiring_faults();
     test_recovery();
     test_single_glitch();
+    test_loose_wiper();
     test_hold_value();
     test_adc_faults();
     test_stall();

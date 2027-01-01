@@ -164,6 +164,20 @@ void test_start() {
     check(!waiting.trim.on_readback(0, true) && waiting.value == -4171, "採用は、最初の1回だけ");
 }
 
+void test_corrupted_settings() {
+    bool same = true;
+    for (int bit = 0; bit < 32; ++bit) {
+        const TrimSettings settings = {100, 1000};
+        Panel panel(settings);
+        const bool found = corrupt(panel.trim, settings, bit);
+        panel.press(panel.up, 100);
+        const bool step = panel.value == kDefaultTrim.step;
+        panel.press(panel.up, 700);  // 長押しは500 ms後から200 ms
+        same &= found && step && near(*panel.value, 2 * kDefaultTrim.step + 500, 30);
+    }
+    check(same, "設定のどのビットが壊れても、初期値の量で動く");
+}
+
 }  // namespace
 
 int main() {
@@ -172,5 +186,6 @@ int main() {
     test_both();
     test_stuck();
     test_start();
+    test_corrupted_settings();
     return failures == 0 ? 0 : 1;
 }

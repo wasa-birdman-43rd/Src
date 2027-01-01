@@ -219,6 +219,34 @@ void test_restarts() {
     check(inside, "上下限を外れない");
 }
 
+// 両方が別々の時間だけ止まる。残したRAMのトリムへ戻る途中で、Cockpitからトリムが届く。
+void test_staggered_restarts() {
+    bool gentle = true, arrived = true;
+    int cases = 0, largest = 0;
+    for (const bool warm : {false, true}) {  // Cockpitの再起動の種類
+        for (const int tail_outage : {100, 400}) {
+            for (int outage = 700; outage <= 1500; outage += 10) {
+                for (const int offset : {0, 3, 7}) {
+                    Aircraft a = cruise();
+                    a.run(offset);
+                    a.forget();
+                    a.stop_cockpit(outage, warm);
+                    a.stop_tail(tail_outage, true);
+                    a.run(outage + 3000);
+                    gentle &= a.gentle();
+                    largest = std::max(largest, a.largest_step[kElevator]);
+                    arrived &= warm ? a.at(8500, elevator_at(1000, 320))
+                                    : a.at(7500, elevator_at(1000, 0));
+                    ++cases;
+                }
+            }
+        }
+    }
+    std::printf("     %d通り。エレベーターは10 msで最大%d目盛り\n", cases, largest);
+    check(gentle, "別々の時間だけ止まっても、舵が制限より速く動かない");
+    check(arrived, "別々の時間だけ止まっても、発進時のトリムの位置に着く");
+}
+
 void test_warm_restart_time() {
     Aircraft a = cruise();
     a.stop_cockpit(800, true);
@@ -285,6 +313,7 @@ void test_stick_fault() {
 int main() {
     test_normal();
     test_restarts();
+    test_staggered_restarts();
     test_warm_restart_time();
     test_bad_link();
     test_stick_fault();
