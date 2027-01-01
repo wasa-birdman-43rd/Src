@@ -70,12 +70,11 @@ void test_long_press() {
     // 1段と、長押しの約1.0 s × 2500。チャタリングの分だけずれる。
     check(near(*panel.value, 150 + 2500, 60), "長押しは、500 ms後から毎秒25 %で変わる");
     Panel full;
-    full.press(full.down, 2900);
-    full.press(full.down, 2900);
+    for (int i = 0; i < 4; ++i) full.press(full.down, 1800);
     check(full.value == -10000, "下限で止まる");
     full.press(full.up, 100);
     check(full.value == -9850, "下限から1段戻る");
-    for (int i = 0; i < 5; ++i) full.press(full.up, 2900);
+    for (int i = 0; i < 7; ++i) full.press(full.up, 1800);
     check(full.value == 10000, "上限で止まる");
 
     Panel custom({500, 5000});
@@ -83,6 +82,28 @@ void test_long_press() {
     Panel invalid({0, 60000});
     invalid.press(invalid.up, 100);
     check(custom.value == 500 && invalid.value == 150, "設定の量を使い、範囲外なら既定の量を使う");
+}
+
+// 線の短絡で押しっぱなしになっても、操縦桿で打ち消せる量しか動かない。
+void test_press_limit() {
+    bool limited = true;
+    for (int per_second : {500, 2500, 5000}) {
+        Panel panel({150, static_cast<std::uint16_t>(per_second)});
+        panel.up = true;
+        panel.run(20000);
+        limited &= panel.value <= 3000;
+    }
+    check(limited, "押し続けても、1回の押下で30 %までしか動かない");
+    check(kMaxChangePerPress / protocol::kCommandMax * 1300 <= 400,
+          "42代の範囲では、1回の押下の分を操縦桿で打ち消せる");
+
+    Panel panel;
+    panel.press(panel.up, 2500);
+    const bool first = panel.value == 3000 && !panel.trim.up_stuck();
+    panel.press(panel.up, 2500);
+    check(first && panel.value == 6000, "上限で止まっても、離してすぐ押し直せば続けて動く");
+    panel.press(panel.down, 2500);
+    check(panel.value == 3000, "上限は、押すたびに数え直す");
 }
 
 void test_both() {
@@ -110,7 +131,7 @@ void test_stuck() {
     const int frozen = *panel.value;
     const bool flagged = panel.trim.up_stuck() && !panel.trim.down_stuck();
     panel.run(20000);
-    check(flagged && near(frozen, 150 + 6250, 60) && panel.value == frozen,
+    check(flagged && frozen == 3000 && panel.value == frozen,
           "3 s押し続けたら固着とみなし、値を固定する");
     panel.press(panel.down, 100);
     check(panel.value == frozen - 150, "固着しても、反対側のボタンで戻せる");
@@ -183,6 +204,7 @@ void test_corrupted_settings() {
 int main() {
     test_press();
     test_long_press();
+    test_press_limit();
     test_both();
     test_stuck();
     test_start();

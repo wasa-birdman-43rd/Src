@@ -32,10 +32,12 @@ constexpr std::uint32_t kPowerOffMs = 500;          // Cockpit仕様 §8.14
 constexpr std::uint32_t kRetryMs = 3000;            // 仮
 constexpr core::TimeUs kDeleteAfterUs = 5'000'000;  // 仮。起動を繰り返す間は、前の記録を消さない
 constexpr std::uint32_t kStackBytes = 6 * 1024;     // 仮
+constexpr int kMaxEntries = 65'536;                 // FATの1つのフォルダに入る数の上限
+constexpr int kMaxDeletes = 8;                      // 仮。1回に消すファイルの数の上限
 constexpr int kCore = 0;
 constexpr int kPriority = 2;
 
-LogSink* sink;
+LogSink* sink = nullptr;
 logfmt::Boot boot;
 std::atomic<SdState> state{SdState::kStarting};
 std::atomic<std::uint32_t> current_segment{0}, pages_written{0}, write_max_us{0}, errors{0};
@@ -69,28 +71,32 @@ struct Range {
     std::uint32_t last = 0;
 };
 
-bool find_segments(Range& range) {
+[[nodiscard]] bool find_segments(Range& range) {
     DIR* folder = opendir(kFolder);
     if (!folder) return false;
     range = {};
     // 終わりと読出しの失敗は、errnoでしか区別できない。途中までの結果で決めると、記録を消しかねない。
-    while (true) {
+    bool complete = false;
+    for (int i = 0; i < kMaxEntries; ++i) {
         errno = 0;
         const dirent* entry = readdir(folder);
-        if (!entry) break;
+        if (!entry) {
+            complete = errno == 0;
+            break;
+        }
         const std::uint32_t segment = segment_of(entry->d_name);
         if (segment == 0) continue;
         if (range.first == 0 || segment < range.first) range.first = segment;
         range.last = std::max(range.last, segment);
     }
-    const bool complete = errno == 0;
     closedir(folder);
     return complete;
 }
 
 class Card {
   public:
-    bool mount() {
+    // 例外（R3）：カードのドライバは、つなぐたびにメモリを確保する。抜き差しの後に記録へ戻るために要る。
+    [[nodiscard]] bool mount() {
         set_power(false);
         vTaskDelay(pdMS_TO_TICKS(kPowerOffMs));
         set_power(true);
@@ -123,7 +129,7 @@ class Card {
         set_power(false);
     }
 
-    bool open_segment() {
+    [[nodiscard]] bool open_segment() {
         close_segment();
         Range range;
         if (!find_segments(range)) return false;
@@ -137,12 +143,17 @@ class Card {
         if (esp_vfs_fat_info(kMount, &total, &free_bytes) != ESP_OK) return false;
         if (free_bytes < kSegmentBytes && !remove_oldest(range)) return false;
         // それでも続いた場所が取れなければ、古いものから消して空ける。
-        while (esp_vfs_fat_create_contiguous_file(kMount, path, kSegmentBytes, true) != ESP_OK) {
+        bool created = false;
+        for (int i = 0; i < kMaxDeletes && !created; ++i) {
+            created =
+                esp_vfs_fat_create_contiguous_file(kMount, path, kSegmentBytes, true) == ESP_OK;
+            if (created) break;
             const bool no_space = errno == EACCES;  // FatFsのFR_DENIED
-            unlink(path);
+            unlink(path);                           // 作りかけ。無ければ失敗するが、困らない
             // 空きが無いとき以外（カードの異常など）は、記録を消さない。
             if (!no_space || !remove_oldest(range)) return false;
         }
+        if (!created) return false;
         file_ = open(path, O_WRONLY);
         written_ = 0;
         return file_ >= 0;
@@ -152,7 +163,7 @@ class Card {
     std::uint32_t segment() const { return segment_; }
     std::size_t room() const { return kSegmentPages - written_; }
 
-    bool write_pages(std::span<const logfmt::Page> pages) {
+    [[nodiscard]] bool write_pages(std::span<const logfmt::Page> pages) {
         const auto size = static_cast<ssize_t>(pages.size_bytes());
         if (write(file_, pages.data(), pages.size_bytes()) != size) return false;
         written_ += pages.size();
@@ -161,7 +172,7 @@ class Card {
 
   private:
     // 番号のいちばん小さい記録を消し、rangeを読み直す。
-    static bool remove_oldest(Range& range) {
+    [[nodiscard]] static bool remove_oldest(Range& range) {
         if (range.first == 0) return false;
         const core::TimeUs uptime = esp_timer_get_time();
         if (uptime < kDeleteAfterUs) {
@@ -180,7 +191,7 @@ class Card {
         // 1ページも書けなかった。残すと、やり直すたびに前の記録を押し出す。
         char path[32];
         path_of(segment_, path);
-        unlink(path);
+        unlink(path);  // 失敗しても、0ページのファイルが残るだけ
     }
 
     sdmmc_card_t* card_ = nullptr;
@@ -191,8 +202,8 @@ class Card {
 };
 
 // たまっているページを書く。失敗したら、そのページを残してfalseを返す。
-bool drain(Card& card) {
-    while (true) {
+[[nodiscard]] bool drain(Card& card) {
+    for (std::size_t i = 0; i < LogSink::kPages; ++i) {
         const auto ready = sink->front();
         if (ready.empty()) return true;
         if (card.full()) {
@@ -209,32 +220,39 @@ bool drain(Card& card) {
         pages_written += pages.size();
         written_at = esp_timer_get_time();
     }
+    return true;  // 書く間にも増えている。残りは次の周期で書く
 }
 
 void run(void*) {
     static Card card;
+    bool mounted = false;
+    std::uint32_t boot_written_to = 0;
     while (true) {
-        if (!card.mount()) {
+        if (!mounted) {
+            mounted = card.mount();
+            boot_written_to = 0;
+        }
+        if (!mounted) {
             card.unmount();
             state = SdState::kNoCard;
             vTaskDelay(pdMS_TO_TICKS(kRetryMs));
             continue;
         }
-        std::uint32_t boot_written_to = 0;
-        while (true) {
-            // 満杯で捨てられたら、次の周期でもう一度試す。
-            if (current_segment != 0 && boot_written_to != current_segment &&
-                sink->put(logfmt::Type::kBoot, esp_timer_get_time(), boot)) {
-                boot_written_to = current_segment;
-            }
-            sink->flush();
-            if (!drain(card)) break;
+        // 満杯で捨てられたら、次の周期でもう一度試す。
+        if (current_segment != 0 && boot_written_to != current_segment &&
+            sink->put(logfmt::Type::kBoot, esp_timer_get_time(), boot)) {
+            boot_written_to = current_segment;
+        }
+        sink->flush();
+        if (drain(card)) {
             state = SdState::kRecording;
             vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
+            continue;
         }
         ++errors;
         state = SdState::kError;
         card.unmount();
+        mounted = false;
         vTaskDelay(pdMS_TO_TICKS(kRetryMs));
     }
 }

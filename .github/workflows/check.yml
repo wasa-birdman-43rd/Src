@@ -33,6 +33,11 @@ jobs:
           python-version: "3.13"
       - name: 共通ヘッダのテスト
         run: python3 tests/host/run.py
+      - name: コーディング規則
+        if: ${{ !cancelled() }}
+        run: |
+          pip install --quiet clang-tidy==20.1.0
+          python3 tests/check_rules.py
       - name: 書込みパッケージのテスト
         if: ${{ !cancelled() }}
         run: python3 tests/test_package.py

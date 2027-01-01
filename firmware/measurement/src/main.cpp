@@ -82,7 +82,7 @@ class PulseLog {
     void write(int index) {
         Channel& channel = channels_[index];
         if (channel.count == 0) return;
-        std::uint8_t payload[1 + sizeof(channel.ticks)];
+        std::uint8_t payload[1 + sizeof(channel.ticks)] = {};
         payload[0] = static_cast<std::uint8_t>(index);
         const std::size_t size = channel.count * sizeof(channel.ticks[0]);
         std::memcpy(payload + 1, channel.ticks, size);
@@ -174,7 +174,8 @@ class PowerMonitor {
     void poll(core::TimeUs now) {
         value_ = {};
         for (std::size_t i = 0; ok_ && i < kAddresses.size(); ++i) {
-            std::uint16_t shunt, bus;
+            std::uint16_t shunt = 0;
+            std::uint16_t bus = 0;
             if (!read(kAddresses[i], 0x01, shunt) || !read(kAddresses[i], 0x02, bus)) continue;
             value_.channel[i] = {static_cast<std::int16_t>(shunt), bus};
             value_.valid |= static_cast<std::uint16_t>(1 << i);
@@ -189,8 +190,8 @@ class PowerMonitor {
     }
 
   private:
-    bool read(std::uint8_t address, std::uint8_t reg, std::uint16_t& value) {
-        std::uint8_t rx[2];
+    [[nodiscard]] bool read(std::uint8_t address, std::uint8_t reg, std::uint16_t& value) {
+        std::uint8_t rx[2] = {};
         if (!bus_.transfer(address, {&reg, 1}, rx)) return false;
         value = static_cast<std::uint16_t>(rx[0] << 8 | rx[1]);
         return true;
@@ -250,6 +251,7 @@ void add_status(usb::Reply& reply, const Latest& now, const PowerMonitor& power)
     for (int i = 0; i < 3; ++i) {
         if (const auto mv = power.bus_mv(i)) reply.add(kPowerNames[i], *mv);
     }
+    reply.add("watchdog", measure_control.watched() && monitor_control.watched());
     reply.add("measure_stack_free", measure_control.stack_free());
 }
 
@@ -269,7 +271,8 @@ extern "C" void app_main() {
 
     // ここから先は、遅れても計測を妨げない。
     logfmt::Boot boot = {};
-    while (beats[kMeasureTask] == 0) vTaskDelay(1);  // 捕捉のタイマーが始まるのを待つ
+    // 捕捉のタイマーが始まるのを待つ。始まらなければ、capture_hzは0になる。
+    for (int i = 0; i < 1000 && beats[kMeasureTask] == 0; ++i) vTaskDelay(1);
     boot.capture_hz = pulses_hz();
     boot.reset_reason = esp_reset_reason();
     std::strncpy(boot.version, esp_app_get_description()->version, sizeof(boot.version) - 1);

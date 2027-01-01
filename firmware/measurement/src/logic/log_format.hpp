@@ -111,6 +111,7 @@ inline constexpr std::size_t kMaxPayload = 255;
 // 記録の受け口。センサーの処理は、これだけを知っていればよい。
 class Sink {
   public:
+    // 例外（R7）：満杯で捨てた数は受け口が数えるので、呼ぶ側は結果を見なくてよい。
     virtual bool put(Type type, core::TimeUs at, std::span<const std::uint8_t> payload) = 0;
 
     template <typename T>

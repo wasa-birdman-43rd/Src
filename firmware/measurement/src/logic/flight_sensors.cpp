@@ -28,12 +28,12 @@ std::uint8_t crc8(const std::uint8_t* data, int size) {
 }
 
 template <typename... Values>
-bool write(I2cBus& bus, std::uint8_t address, Values... values) {
+[[nodiscard]] bool write(I2cBus& bus, std::uint8_t address, Values... values) {
     const std::uint8_t tx[] = {static_cast<std::uint8_t>(values)...};
     return bus.transfer(address, tx, {});
 }
 
-bool read(I2cBus& bus, std::uint8_t address, std::uint8_t reg, Bytes out) {
+[[nodiscard]] bool read(I2cBus& bus, std::uint8_t address, std::uint8_t reg, Bytes out) {
     return bus.transfer(address, {&reg, 1}, out);
 }
 
@@ -49,12 +49,12 @@ constexpr std::uint16_t kConf = 0x7000 | 0x0080 | 0x0010 | 0x0009;
 constexpr std::uint16_t kTicksPerFrame = 128;  // 5 ms ÷ 39.0625 µs
 constexpr std::size_t kFrameWords = sizeof(logfmt::ImuFrame) / 2;
 
-bool set(I2cBus& bus, std::uint8_t reg, std::uint16_t value) {
+[[nodiscard]] bool set(I2cBus& bus, std::uint8_t reg, std::uint16_t value) {
     return write(bus, Bmi323::kAddress, reg, value & 0xFF, value >> 8);
 }
 
-bool get(I2cBus& bus, std::uint8_t reg, std::uint16_t& value) {
-    std::uint8_t rx[4];
+[[nodiscard]] bool get(I2cBus& bus, std::uint8_t reg, std::uint16_t& value) {
+    std::uint8_t rx[4] = {};
     if (!read(bus, Bmi323::kAddress, reg, rx)) return false;
     value = le16(rx + 2);
     return true;
@@ -92,7 +92,7 @@ void PolledSensor::poll(I2cBus& bus, logfmt::Sink& sink, core::TimeUs now) {
             last_ = now;
         } else {
             ++step_;
-            wait_until_ = now + result * 1000;
+            wait_until_ = now + core::TimeUs{result} * 1000;
         }
         return;
     }
@@ -121,7 +121,7 @@ int Sdp810::configure(I2cBus& bus, int step) {
         case 0:
             // ESP32だけが再起動したときは連続測定のままで、止めないと次の命令を受けない。
             // 止まっているときに応答するかは書かれていないので、結果は見ない。
-            write(bus, kAddress, 0x3F, 0xF9);
+            static_cast<void>(write(bus, kAddress, 0x3F, 0xF9));
             return 1;
         case 1:
             // 連続測定、差圧用の温度補正、読み出しまでの平均
@@ -132,10 +132,10 @@ int Sdp810::configure(I2cBus& bus, int step) {
 }
 
 PolledSensor::Sample Sdp810::sample(I2cBus& bus, logfmt::Sink& sink, core::TimeUs now) {
-    std::uint8_t rx[9];
+    std::uint8_t rx[9] = {};
     if (!bus.transfer(kAddress, {}, rx)) return Sample::kError;
-    std::int16_t words[3];
-    for (int i = 0; i < 3; ++i) {
+    std::int16_t words[3] = {};
+    for (std::size_t i = 0; i < 3; ++i) {
         const std::uint8_t* p = rx + i * 3;
         if (crc8(p, 2) != p[2]) return Sample::kError;
         words[i] = static_cast<std::int16_t>(p[0] << 8 | p[1]);
@@ -178,7 +178,7 @@ PolledSensor::Sample Bmp580::sample(I2cBus& bus, logfmt::Sink& sink, core::TimeU
     if (status & 0x10) return Sample::kError;
     if (!(status & 0x01)) return Sample::kNone;
 
-    std::uint8_t rx[6];
+    std::uint8_t rx[6] = {};
     if (!read(bus, kAddress, bmp::kData, rx)) return Sample::kError;
     const auto temperature = static_cast<std::int32_t>(le24(rx) << 8) >> 8;
     raw_ = {le24(rx + 3), temperature};
@@ -221,7 +221,7 @@ PolledSensor::Sample Bmi323::sample(I2cBus& bus, logfmt::Sink& sink, core::TimeU
 
     std::uint32_t valid = 0;
     for (std::size_t i = 0; i < frames; ++i) {
-        logfmt::ImuFrame frame;
+        logfmt::ImuFrame frame = {};
         std::memcpy(&frame, rx + 2 + i * sizeof(frame), sizeof(frame));
         valid += accept(frame);
     }

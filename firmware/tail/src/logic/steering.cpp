@@ -32,7 +32,7 @@ void Steering::begin(const std::optional<Settings>& settings, bool use_retained,
 }
 
 void Steering::load_retained(const Settings& settings) {
-    RetainedState state;
+    RetainedState state{};
     if (!retained_.open(state)) return;
     bool position_ok = state.position_valid == 1;
     bool trim_ok = state.trim_valid == 1;
@@ -171,7 +171,7 @@ Output Steering::step(TimeUs now) {
     Output output;
     if (inhibited_) return output;
 
-    Settings settings;
+    Settings settings{};
     if (!settings_.open(settings)) {
         output.restart_required = true;
         return output;

@@ -78,7 +78,7 @@ std::optional<Loaded<T>> load(Storage& storage, const Owner& owner) {
 // 今使っている組を残し、もう片方へ書く。使える組が無ければ、両方へ書く。
 // 途中で電源が切れても、今使っている組は残る。falseなら、保存し直す。
 template <typename T, typename Storage>
-bool save(Storage& storage, const Owner& owner, const T& value) {
+[[nodiscard]] bool save(Storage& storage, const Owner& owner, const T& value) {
     const Slots<T> slots = read_slots<T>(storage, owner);
     const std::uint32_t last = slots.newest < 0 ? 0 : slots.record[slots.newest]->sequence;
 

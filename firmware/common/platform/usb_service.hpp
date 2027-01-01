@@ -48,6 +48,7 @@ class UsbService {
             add_status(reply);
         }
         const std::string_view line = reply.finish();
+        // 結果は見ない。届かなければ、PCが要求をやり直す。
         write(STDOUT_FILENO, line.data(), line.size());
         fsync(STDOUT_FILENO);  // 長さが64の倍数だと、これが無ければPCに届かないことがある
     }

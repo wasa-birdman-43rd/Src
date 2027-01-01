@@ -18,16 +18,16 @@ class I2cMaster final : public I2cBus {
     static constexpr int kTimeoutMs = 10;
     static constexpr int kMaxFailures = 6;  // 仮
 
-    bool begin(int port, int sda, int scl, std::span<const std::uint8_t> addresses);
-    bool transfer(std::uint8_t address, std::span<const std::uint8_t> tx,
-                  std::span<std::uint8_t> rx) override;
+    [[nodiscard]] bool begin(int port, int sda, int scl, std::span<const std::uint8_t> addresses);
+    [[nodiscard]] bool transfer(std::uint8_t address, std::span<const std::uint8_t> tx,
+                                std::span<std::uint8_t> rx) override;
 
   private:
     struct Device {
         std::uint8_t address;
         i2c_master_dev_handle_t handle;
     };
-    bool open();
+    [[nodiscard]] bool open();
     void close();
     void recover();
 
@@ -39,7 +39,7 @@ class I2cMaster final : public I2cBus {
 };
 
 // MB1360。UART0で受信だけ行う。信号の向きが逆なので、受信を反転する。
-bool altimeter_begin();
+[[nodiscard]] bool altimeter_begin();
 std::optional<char> altimeter_read();  // 届いていなければすぐ戻る
 
 // 回転数の入力。0＝プロペラ、1＝風車。
@@ -51,7 +51,7 @@ struct PulseEdge {
     std::uint8_t channel;
 };
 
-bool pulses_begin();
+[[nodiscard]] bool pulses_begin();
 std::uint32_t pulses_hz();  // ticksの1秒あたりのカウント
 std::optional<PulseEdge> pulses_read();
 std::uint32_t pulses_dropped();

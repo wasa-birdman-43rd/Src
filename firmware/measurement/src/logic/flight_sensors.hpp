@@ -17,8 +17,8 @@ namespace measurement {
 class I2cBus {
   public:
     // txを書き、続けてrxを読む。どちらかは空でよい。応答が無ければfalse。
-    virtual bool transfer(std::uint8_t address, std::span<const std::uint8_t> tx,
-                          std::span<std::uint8_t> rx) = 0;
+    [[nodiscard]] virtual bool transfer(std::uint8_t address, std::span<const std::uint8_t> tx,
+                                        std::span<std::uint8_t> rx) = 0;
 
   protected:
     ~I2cBus() = default;

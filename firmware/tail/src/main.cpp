@@ -70,7 +70,7 @@ extern "C" void app_main() {
     for (unsigned i = 0;; ++i) {
         if (i % 50 == 0) gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
         usb_service.poll([&](usb::Reply& reply) {
-            reply.add("watchdog", watchdog_ok);
+            reply.add("watchdog", steering_control.watched() && monitor_control.watched());
             reply.add("settings", settings_state());
             reply.add("steering_count", beats[kSteeringTask].load());
             reply.add("steering_stack_free", steering_control.stack_free());

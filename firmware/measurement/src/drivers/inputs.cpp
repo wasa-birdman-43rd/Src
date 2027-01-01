@@ -103,8 +103,10 @@ void I2cMaster::recover() {
         i2c_master_bus_reset(bus_);  // 線は空いている。ESP32の回路だけを初期化する
         return;
     }
+    // 例外（R3）：ESP-IDFでは、線を自分で動かすには、I2Cのドライバを作り直すしかない。操舵の無い基板で、
+    // 使う量は毎回同じ。失敗したら、次の失敗の後でもう一度やり直す（transfer）。
     close();
-    open();
+    static_cast<void>(open());
 }
 
 bool I2cMaster::transfer(std::uint8_t address, std::span<const std::uint8_t> tx,
@@ -155,7 +157,7 @@ bool altimeter_begin() {
 }
 
 std::optional<char> altimeter_read() {
-    char c;
+    char c = 0;
     return uart_read_bytes(UART_NUM_0, &c, 1, 0) == 1 ? std::optional(c) : std::nullopt;
 }
 
