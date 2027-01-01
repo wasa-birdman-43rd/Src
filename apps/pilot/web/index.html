@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>パイロット表示の草案</title>
-<meta name="claude:search" content="人力飛行機のパイロットが見るスマホ画面の案を4つ見比べる草案。地図の上の現在地と軌跡、対気速度、高度を大きく出し、禁止区域の中にいるときだけ警告する。琵琶湖と富士川滑空場。配置、地図の範囲と向き、軌跡の長さ、色を変えられる。別名：操縦者用ナビ、フライトディスプレイ、HPA display。">
+<meta name="claude:search" content="人力飛行機のパイロットが見るスマホ画面の案を5つ見比べる草案。初めの案は対気速度を一番大きく出し、高度、地図、左右の傾きのほかは、外れたときだけ出す。琵琶湖と富士川滑空場。配置、地図の範囲と向き、軌跡の長さ、色を変えられる。別名：操縦者用ナビ、フライトディスプレイ、HPA display。">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -13,14 +13,14 @@
     <canvas id="canvas"></canvas>
     <div id="notice" role="status"></div>
     <div id="foot">
-      <div id="tags"><span>偽データ</span><span id="provisional"></span></div>
+      <div id="tags"><span id="source">偽データ</span><span id="fake"></span><span id="provisional"></span></div>
       <div id="credit"></div>
     </div>
     <i id="unit"></i>
   </section>
   <section id="tiles">
     <div class="tile" id="speed"><p><span>速度</span><em>m/s</em><small></small></p><b></b></div>
-    <div class="tile" id="alt"><p><span>高度</span><em>m</em></p><b></b></div>
+    <div class="tile" id="alt"><p><span>高度</span><em>m</em><i hidden>▼</i></p><b></b></div>
   </section>
   <section id="strip">
     <div id="rpm"><span>回転</span><b></b></div>
@@ -39,7 +39,10 @@
   <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
   <button id="open" type="button">設定を変える</button>
   <button id="only" type="button">実際の大きさ</button>
+  <button id="phone" type="button"></button>
+  <button id="level" type="button">今を水平にする</button>
   <a href="chase.html">追走用</a>
+  <a id="licenses" href="licenses.txt" hidden>権利の表示</a>
 </form>
 
 <dialog id="settings" aria-label="設定">
@@ -59,8 +62,11 @@
 <script src="field.js"></script>
 <script src="demo.js"></script>
 <script src="mission.js"></script>
+<script src="phone.js"></script>
 <script src="session.js"></script>
+<script src="place.js"></script>
 <script src="map.js"></script>
+<script src="player.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

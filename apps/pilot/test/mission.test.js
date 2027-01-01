@@ -2,13 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
-const Venues = require('../web/venues.js');
-const Lake = require('../web/lake.js');
 const { Mesh, Forecast } = require('../web/mesh.js');
-const { missions } = require('../web/mission.js');
+const { missions, makeDemo } = require('../web/mission.js');
 const { Session } = require('../web/session.js');
+const { biwa: site } = require('./helpers.js');
 
-const site = new Core.Site(Venues.biwa, Lake);
 const fly = (key, more, each = () => {}) => {
   const s = new Session(site, key);
   let end = null;
@@ -20,16 +18,25 @@ const fly = (key, more, each = () => {}) => {
   return s;
 };
 
+test('想定フライトのパイロンは、会場の仮の点と同じ場所にある', () => {
+  const pins = makeDemo(site, 'plan').pins;
+  assert.equal(pins.length, site.venue.pylons.length);
+  site.venue.pylons.forEach((k, i) => {
+    assert.equal(pins[i].name, k.name);
+    assert.ok(Core.dist(pins[i].at, site.proj.toXY(k)) < 2);
+  });
+});
+
 test('想定：西へ出て、左へパイロンを回り、疲れて、帰る途中で着水する', () => {
   const words = [];
   let turned = 0; // 旋回中に曲がった角度
   let psi = null;
   let low = Infinity;
   let high = 0;
-  const s = fly('plan', 15, ({ demo: d }, { v, at, ahead }) => {
-    const w = Core.notice(v, at, true, ahead)?.word || '';
+  const s = fly('plan', 15, ({ demo: d }, { v, danger, ahead }) => {
+    const w = Core.notice(v, danger, 'early', ahead)?.word || '';
     if (words.at(-1) !== w) words.push(w);
-    if (d.gear === 'turn' && psi !== null) turned += Core.norm360(d.psi - psi + 180) - 180;
+    if (d.phase === 'turn' && psi !== null) turned += Core.norm180(d.psi - psi);
     psi = d.psi;
     if (d.events.launch && !d.done) {
       low = Math.min(low, d.speed);
@@ -85,7 +92,7 @@ test('想定：予報は、端末に残した予報や見本より先に、想�
   assert.ok(new Mesh(s.demo.mesh).grid(7.5 * 3600).length > 50);
   // 場所によって、向きも強さも違う
   const lake = new Mesh(s.demo.mesh).grid(7.8 * 3600).filter((k) => site.shore.signed(site.proj.toXY(k)) > 0);
-  const turn = lake.map((k) => Core.norm360(k.to - f.at(100, site.venue.base).to + 180) - 180);
+  const turn = lake.map((k) => Core.norm180(k.to - f.at(100, site.venue.base).to));
   const speed = lake.map((k) => k.speed);
   assert.ok(Math.max(...turn) - Math.min(...turn) > 60, `${turn}`);
   assert.ok(Math.max(...speed) > 2 * Math.min(...speed) && Math.max(...speed) < 5, `${speed}`);
@@ -105,13 +112,13 @@ test('想定：旋回、傾き、舵の向きがそろい、値が跳ばない',
   let n = 0;
   let old = null;
   fly('plan', 3, ({ demo: d }, { v }) => {
-    if (d.gear === 'turn' && d.t - d.events.turn > 20) {
+    if (d.phase === 'turn' && d.t - d.events.turn > 20) {
       for (const k of ['turn', 'roll', 'rudder', 'rudderCmd']) assert.ok(v[k] < 0, `${k} ${v[k]}`);
       n++;
     }
     const g = { speed: d.speed, pitch: d.gauge().pitch, track: d.track };
-    if (old && !d.done) assert.ok(Math.abs(g.speed - old.speed) < 0.35 && Math.abs(Core.norm360(g.track - old.track + 180) - 180) < 3, `${d.t} ${JSON.stringify([old, g])}`);
-    if (old && d.gear !== 'out') assert.ok(Math.abs(g.pitch - old.pitch) < 2, `${d.t} ${old.pitch} ${g.pitch}`);
+    if (old && !d.done) assert.ok(Math.abs(g.speed - old.speed) < 0.35 && Math.abs(Core.norm180(g.track - old.track)) < 3, `${d.t} ${JSON.stringify([old, g])}`);
+    if (old && d.phase !== 'out') assert.ok(Math.abs(g.pitch - old.pitch) < 2, `${d.t} ${old.pitch} ${g.pitch}`);
     old = g;
   });
   assert.ok(n > 200);
@@ -159,7 +166,7 @@ test('想定：沈むときと速いときは機首が下がり、ボートは�
     if (!d.events.launch || d.done) return;
     const k = d.t - d.events.launch < 15 ? 'down' : d.events.tired ? 'up' : null;
     if (k) sum[k] = [sum[k][0] + d.gauge().pitch, sum[k][1] + 1];
-    if (!d.events.level || d.gear === 'turn' || d.t < d.events.level + 30 || d.t - d.events.home < 60) return;
+    if (!d.events.level || d.phase === 'turn' || d.t < d.events.level + 30 || d.t - d.events.home < 60) return;
     const a = Core.norm360(Core.bearing(d.p, d.boat) - d.track);
     assert.ok(a > 120 && a < 180 && Math.abs(Core.dist(d.p, d.boat) - 25) < 8, `${d.t} ${a}`);
   });

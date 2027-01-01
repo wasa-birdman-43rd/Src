@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Frame = require('../web/frame.js');
+const { near } = require('./helpers.js');
 
-const near = (a, b, e) => assert.ok(Math.abs(a - b) <= e, `${a} と ${b}`);
 
 test('飛行のデータが、20バイトで往復する', () => {
   const b = Frame.encodeFlight({ seq: 300, t: 4000000000, pitot: 7.23, wind: -0.4, alt: 3.456, rpm: 92.3, heading: -10, recording: true, can: true, marks: 3, battery: 7.9 });

@@ -1,0 +1,11 @@
+{
+  "name": "pilot-display",
+  "private": true,
+  "description": "パイロット用と追走用の画面を、Androidのアプリに包む",
+  "dependencies": {
+    "@capacitor-community/text-to-speech": "8.0.2",
+    "@capacitor/android": "8.7.2",
+    "@capacitor/cli": "8.7.2",
+    "@capacitor/core": "8.7.2"
+  }
+}

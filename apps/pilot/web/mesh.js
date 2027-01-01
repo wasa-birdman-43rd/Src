@@ -7,13 +7,15 @@
   const Sample = node ? require('./mesh-sample.js') : root.MeshSample; // 飛行用のアプリには入れない
   const STEP = { lat: 0.05, lon: 0.0625 }; // メソモデルの格子の間隔 [度]
   const RAD = Math.PI / 180;
+  const { num } = Core;
   const line = ([a, b], step) => Array.from({ length: Math.round((b - a) / step) + 1 }, (_, i) => +(a + i * step).toFixed(4));
-  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  // 範囲 { lat: [南, 北], lon: [西, 東] } の格子の点。南西の角から、東へ、次に北へ並べる
+  const points = ({ lat, lon }) => line(lat, STEP.lat).flatMap((la) => line(lon, STEP.lon).map((lo) => ({ lat: la, lon: lo })));
 
-  // 格子の風。u[時刻][点] が東向き、v[時刻][点] が北向きの成分 [m/s]。点は南西の角から、東へ、次に北へ並べる。
+  // 格子の風。u[時刻][点] が東向き、v[時刻][点] が北向きの成分 [m/s]。点の並びはpointsと同じ
   class Mesh {
     constructor({ lat, lon, start, u, v }) {
-      Object.assign(this, { lat: line(lat, STEP.lat), lon: line(lon, STEP.lon), start, u, v });
+      Object.assign(this, { points: points({ lat, lon }), lat: line(lat, STEP.lat), lon: line(lon, STEP.lon), start, u, v });
     }
 
     // 時刻time [s] をはさむ2つの時刻と、その間の割合。範囲の外ならnull
@@ -37,14 +39,10 @@
     grid(time) {
       const t = this.when(time);
       if (!t) return [];
-      const out = [];
-      this.lat.forEach((lat, y) =>
-        this.lon.forEach((lon, x) => {
-          const p = this.value(...t, y * this.lon.length + x);
-          if (p) out.push({ lat, lon, ...Mesh.wind(p) });
-        }),
-      );
-      return out;
+      return this.points.flatMap((at, k) => {
+        const p = this.value(...t, k);
+        return p ? [{ ...at, ...Mesh.wind(p) }] : [];
+      });
     }
 
     // 1か所の風。まわりの4点から、距離に応じて混ぜる
@@ -69,12 +67,11 @@
     }
 
     // 格子の点をそのまま頼む。cell_selectionを省くと、湖の上の点が近くの陸の点に替わる。
-    static url({ lat, lon }) {
-      const la = line(lat, STEP.lat);
-      const lo = line(lon, STEP.lon);
+    static url(box) {
+      const list = points(box);
       const q = {
-        latitude: la.flatMap((a) => lo.map(() => a)).join(),
-        longitude: la.flatMap(() => lo).join(),
+        latitude: list.map((p) => p.lat).join(),
+        longitude: list.map((p) => p.lon).join(),
         hourly: 'wind_speed_10m,wind_direction_10m',
         models: 'jma_msm',
         cell_selection: 'nearest',
@@ -89,17 +86,14 @@
 
     // APIの返事を読む。頼んだ点や時刻と違えば、使わずに例外にする。
     static parse(box, list) {
-      const la = line(box.lat, STEP.lat);
-      const lo = line(box.lon, STEP.lon);
-      if (!Array.isArray(list) || list.length !== la.length * lo.length) throw new Error('点の数が違う');
+      const at = points(box);
+      if (!Array.isArray(list) || list.length !== at.length) throw new Error('点の数が違う');
       const time = list[0].hourly.time;
       if (time.length < 2 || time.some((t, i) => t !== time[0] + i * 3600)) throw new Error('時刻が違う');
       const u = time.map(() => []);
       const v = time.map(() => []);
       list.forEach(({ latitude, longitude, hourly, hourly_units: unit }, k) => {
-        const lat = la[Math.floor(k / lo.length)];
-        const lon = lo[k % lo.length];
-        if (!(Math.abs(latitude - lat) < 0.01 && Math.abs(longitude - lon) < 0.01)) throw new Error('場所が違う');
+        if (!(Math.abs(latitude - at[k].lat) < 0.01 && Math.abs(longitude - at[k].lon) < 0.01)) throw new Error('場所が違う');
         if (unit.wind_speed_10m !== 'm/s') throw new Error('単位が違う');
         if (hourly.time.length !== time.length || hourly.time[0] !== time[0]) throw new Error('時刻が違う');
         time.forEach((_, i) => {
@@ -115,15 +109,16 @@
   }
 
   // 端末に残した予報が、いまの会場の格子と合う、壊れていない形か
-  const sound = (d, { lat, lon }) => {
-    const n = line(lat, STEP.lat).length * line(lon, STEP.lon).length;
+  const sound = (d, box) => {
+    const n = points(box).length;
     const rows = (w) => Array.isArray(w) && w.length > 1 && w.every((r) => Array.isArray(r) && r.length === n);
-    return !!d && `${d.lat} ${d.lon}` === `${lat} ${lon}` && num(d.start) && num(d.got) && rows(d.u) && rows(d.v) && d.u.length === d.v.length;
+    return !!d && `${d.lat} ${d.lon}` === `${box.lat} ${box.lon}` && num(d.start) && num(d.got) && rows(d.u) && rows(d.v) && d.u.length === d.v.length;
   };
 
   const KEY = (venue) => `pilot-mesh-${venue.key}`;
   const clock = () => Date.now() / 1000;
   const japan = (t) => new Date((t + 9 * 3600) * 1000); // getUTC…で日本の時刻を読む
+  const hourMinute = (h, m) => `${h}:${String(m).padStart(2, '0')}`;
 
   // 画面で使う予報。取った予報があれば今の時刻で、無ければ見本を偽の飛行の時刻で出す。
   class Forecast {
@@ -168,11 +163,12 @@
 
     label(now) {
       if (!this.grid(now).length) return '予報なし';
-      const t = japan(this.time(now));
-      if (this.own) return `想定の予報 ${Math.floor(this.time(now) / 3600)}:${String(Math.floor((this.time(now) / 60) % 60)).padStart(2, '0')}`;
+      const time = this.time(now);
+      if (this.own) return `想定の予報 ${hourMinute(Math.floor(time / 3600), Math.floor((time / 60) % 60))}`; // 想定の時刻は、0時からの秒
+      const t = japan(time);
       if (!this.saved) return `見本の予報 ${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}時`;
       const age = Math.floor((clock() - this.saved.got) / 3600);
-      return `予報 ${t.getUTCHours()}:${String(t.getUTCMinutes()).padStart(2, '0')}${age ? `（${age}時間前に取得）` : ''}`;
+      return `予報 ${hourMinute(t.getUTCHours(), t.getUTCMinutes())}${age ? `（${age}時間前に取得）` : ''}`;
     }
 
     // 取れたら ''、取れなければ短い理由、途中で会場が替わったらnullを返す。取れなくても、前の予報はそのまま使う。

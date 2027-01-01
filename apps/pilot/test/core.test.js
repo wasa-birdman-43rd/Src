@@ -4,13 +4,10 @@ const assert = require('node:assert/strict');
 const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
-const Frame = require('../web/frame.js');
+const { biwa: site, fuji: field, flight, position } = require('./helpers.js');
 
-const site = new Core.Site(Venues.biwa, Lake);
-const field = new Core.Site(Venues.fujikawa);
 const shore = site.shore;
-const flight = (d) => Frame.decode(Frame.encodeFlight(d));
-const position = (d) => Frame.decode(Frame.encodePosition({ fix: 4, age: 0.05, lat: 35.121, lon: 138.6317, gs: 7, track: 10, acc: 0.5, ...d }));
+const located = (d) => position({ fix: 4, age: 0.05, lat: 35.121, lon: 138.6317, gs: 7, track: 10, acc: 0.5, ...d });
 const during = (from, to, fn) => {
   for (let i = from * 10; i < to * 10; i++) fn(i / 10, i);
 };
@@ -19,8 +16,8 @@ const during = (from, to, fn) => {
 
 test('届かなくなった値は消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 1, t: 0, pitot: 7.1, alt: 3, rpm: 90, heading: 10 })), 100);
-  s.push(Frame.decode(Frame.encodePosition({ seq: 1, fix: 4, age: 0.1, lat: 35.3, lon: 136.1, gs: 7, track: 10 })), 100);
+  s.push(flight({ seq: 1, t: 0, pitot: 7.1, alt: 3, rpm: 90, heading: 10 }), 100);
+  s.push(position({ seq: 1, fix: 4, age: 0.1, lat: 35.3, lon: 136.1, gs: 7, track: 10 }), 100);
   let v = s.read(100.5);
   assert.equal(v.speed, 7.1);
   assert.ok(v.pos);
@@ -35,15 +32,15 @@ test('届かなくなった値は消える', () => {
 
 test('基板の中で古くなった位置も消える', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodePosition({ seq: 1, fix: 4, age: 2, lat: 35.3, lon: 136.1, gs: 7, track: 10 })), 100);
+  s.push(position({ seq: 1, fix: 4, age: 2, lat: 35.3, lon: 136.1, gs: 7, track: 10 }), 100);
   assert.equal(s.read(100).pos, null);
 });
 
 test('ピトー管だけが切れたら風車の値を出し、どちらの値かを示す', () => {
   const s = new Core.Store(site);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 1, t: 0, pitot: 0, wind: 7.3 })), 0);
+  s.push(flight({ seq: 1, t: 0, pitot: 0, wind: 7.3 }), 0);
   assert.deepEqual([s.read(0).speed, s.read(0).speedFrom], [0, 'ピトー管']);
-  s.push(Frame.decode(Frame.encodeFlight({ seq: 2, t: 0, wind: 7.3 })), 0);
+  s.push(flight({ seq: 2, t: 0, wind: 7.3 }), 0);
   assert.deepEqual([s.read(0).speed, s.read(0).speedFrom], [7.3, '風車']);
 });
 
@@ -57,12 +54,15 @@ test('数字はならすが、読めなくなったらすぐ消す', () => {
 
 test('速度と高度は3文字までで出す', () => {
   assert.deepEqual([7.16, 9.94, 9.96, 10.2, 0, null].map(Core.fmtShort), ['7.2', '9.9', '10', '10', '0.0', '—']);
+  // 止まっているときの計器のゆれを、「-0.0」と出さない
+  assert.deepEqual([-0.04, -0.06].map(Core.fmtShort), ['0.0', '-0.1']);
+  assert.deepEqual([Core.fix(-0.3, 0), Core.fix(-0.004, 2), Core.fix(-0.6, 0)], ['0', '0.00', '-1']);
 });
 
 test('位置：対地速度、向き、誤差が無いときは、0でなく無効と分かる', () => {
-  const m = position({ gs: null, track: null, acc: null });
+  const m = located({ gs: null, track: null, acc: null });
   assert.deepEqual([m.gs, m.track, m.acc], [null, null, null]);
-  const z = position({ gs: 0, track: 0, acc: 0 });
+  const z = located({ gs: 0, track: 0, acc: 0 });
   assert.deepEqual([z.gs, z.track, z.acc], [0, 0, 0]);
 });
 
@@ -71,7 +71,7 @@ test('位置：誤差が大きい位置は使わず、上限の前後で揺れ�
   const seen = [];
   during(0, 30, (t, seq) => {
     store.push(flight({ seq, t: t * 1000 }), t);
-    store.push(position({ seq, acc: 5 + 0.25 * Math.sin(t * 7) }), t);
+    store.push(located({ seq, acc: 5 + 0.25 * Math.sin(t * 7) }), t);
     const ok = !!store.read(t).pos;
     if (seen.at(-1) !== ok) seen.push(ok);
   });
@@ -84,7 +84,7 @@ test('位置：基板が同じ内容を送り続けたら、位置も古い値�
     const store = new Core.Store(field);
     during(0, 5, (t, seq) => {
       store.push(flight({ seq, t: Math.min(t, 2) * 1000, pitot: 7 }), t);
-      store.push(position({ seq: same ? Math.min(seq, 20) : seq }), t);
+      store.push(located({ seq: same ? Math.min(seq, 20) : seq }), t);
     });
     assert.equal(store.read(4.9).pos, null);
   }
@@ -104,7 +104,7 @@ test('データ：飛行のデータだけが届かないときも、途切れ�
   store.push(null, 0);
   assert.equal(store.read(0).unreadable, true);
   store.push(flight({ t: 1, pitot: 7 }), 1);
-  store.push(position({ seq: 1 }), 9);
+  store.push(located({ seq: 1 }), 9);
   assert.equal(store.read(9).silence, 8);
 });
 
@@ -129,7 +129,7 @@ test('位置：誤差が大きくなった後は、良い値が1 s続いてか�
     const store = new Core.Store(field);
     return (t, seq) => {
       store.push(flight({ seq, t: t * 1000 }), t);
-      if (acc(t) !== 0) store.push(position({ seq, acc: acc(t) }), t);
+      if (acc(t) !== 0) store.push(located({ seq, acc: acc(t) }), t);
       return !!store.read(t).pos;
     };
   };
@@ -152,7 +152,7 @@ test('位置：位置の連番だけが進まなくなったら、約1.5 sで使
   const seen = {};
   during(0, 5, (t, seq) => {
     store.push(flight({ seq, t: t * 1000, pitot: 7 }), t);
-    store.push(position({ seq: Math.min(seq, 20) }), t);
+    store.push(located({ seq: Math.min(seq, 20) }), t);
     seen[t] = store.read(t);
   });
   assert.ok(seen[3.3].pos);
@@ -210,7 +210,7 @@ const broken = (where, sec) => {
   const t = new Core.Trail(where.venue.trail);
   during(0, 30, (now, seq) => {
     store.push(flight({ seq, t: now * 1000 }), now);
-    if (now < 10 || now >= 10 + sec) store.push(position({ seq, lat: where.venue.origin.lat + (now * 7) / 111195, lon: where.venue.origin.lon }), now);
+    if (now < 10 || now >= 10 + sec) store.push(located({ seq, lat: where.venue.origin.lat + (now * 7) / 111195, lon: where.venue.origin.lon }), now);
     const v = store.read(now);
     t.push(v.pos, v.posAt);
   });
@@ -371,12 +371,12 @@ test('全体の地図：自機がどこにいても、出す範囲に入る', ()
 });
 
 test('知らせ：禁止区域、受信なし、位置なしを出し、何もなければ出さない', () => {
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'inside', false).word, '禁止区域の中');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', true).word, '禁止区域が近い');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', false), null, '選んでいなければ、近いだけでは出さない');
-  assert.equal(Core.notice({ link: false, pos: null }, '', true).word, '受信なし');
-  assert.equal(Core.notice({ link: true, pos: null }, '', true).word, '位置なし');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, '', true), null);
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'inside', 'inside').word, '禁止区域の中');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', 'early').word, '禁止区域が近い');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', 'inside'), null, '選んでいなければ、近いだけでは出さない');
+  assert.equal(Core.notice({ link: false, pos: null }, '', 'early').word, '受信なし');
+  assert.equal(Core.notice({ link: true, pos: null }, '', 'early').word, '位置なし');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, '', 'early'), null);
 });
 
 // ---- 湖岸までの距離 ----
@@ -407,4 +407,25 @@ test('束に分けた計算が、全部の線分を調べた結果と一致す�
   }
   assert.ok(water > 100);
   for (const m of Venues.biwa.landmarks) assert.ok(shore.signed(site.proj.toXY(m)) < 15, `${m.name}は陸か、そのすぐ横`);
+});
+
+test('画面の外の目印：自機から引いた線が、枠から出る所を返す', () => {
+  const box = [0, 10, 100, 60];
+  const near = (a, b) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 1e-9, `${a} ${b}`));
+  near(Core.edge([50, 40], [50, -500], box).at, [50, 10]); // 真上
+  near(Core.edge([50, 40], [900, 40], box).at, [100, 40]); // 真右
+  const e = Core.edge([50, 40], [250, 140], box); // 右下。下の縁に先に当たる
+  near(e.at, [90, 60]);
+  near(e.dir, [2 / Math.sqrt(5), 1 / Math.sqrt(5)]);
+  near([e.far], [Math.hypot(40, 20)]);
+  assert.equal(Core.edge([50, 40], [50, 40], box), null); // 同じ点では、向きが決まらない
+  assert.equal(Core.edge([50, 5], [50, 90], box), null); // 自機が枠の外
+});
+
+test('目印までの距離の書き方：1 km未満は50 mごと、1 kmからは0.1 kmごと', () => {
+  assert.deepEqual([0, 20, 149, 974, 976, 3340, 12345].map(Core.away), ['0 m', '0 m', '150 m', '950 m', '1.0 km', '3.3 km', '12.3 km']);
+});
+
+test('パイロンは、水の上で、禁止区域の外にある', () => {
+  for (const k of Venues.biwa.pylons) assert.ok(shore.signed(site.proj.toXY(k)) > Venues.biwa.zone.shore + 200, k.name);
 });
