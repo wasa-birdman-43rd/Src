@@ -70,7 +70,8 @@ void InputMonitor::begin(const Settings& settings, TimeUs now) {
 }
 
 // この周期に、両軸を候補にする（または候補のまま続ける）ADCの異常があったか。
-bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled) {
+bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled,
+                                 TimeUs now) {
     int bad = 0;
     bool burst = false;
     for (int frame = 0; frame < kAdcFrameCount; ++frame) {
@@ -88,6 +89,7 @@ bool InputMonitor::adc_disturbed(const Settings& s, const AdcCycle& cycle, bool 
     const bool severe = stalled || cycle.device_fault || !self_tests_ok(s, cycle);
     if (!adc_candidate_) {
         adc_candidate_ = severe || burst || bad_total_ >= kMaxBadInWindow;
+        adc_candidate_since_ = now;
         adc_clean_samples_ = 0;
         return adc_candidate_;
     }
@@ -174,7 +176,7 @@ const InputState& InputMonitor::step(const AdcCycle& cycle, TimeUs now) {
     state_.settings_ok = settings_.open(settings);
     if (!state_.settings_ok) return state_;
 
-    const bool disturbed = adc_disturbed(settings, cycle, stalled);
+    const bool disturbed = adc_disturbed(settings, cycle, stalled, now);
     for (int i = 0; i < kAxisCount; ++i) {
         if (!is_valid(settings.axis[i])) continue;  // 未校正の軸は、候補のまま使わない
         step_axis(settings.axis[i], i, cycle, disturbed, stalled ? previous : now, now);

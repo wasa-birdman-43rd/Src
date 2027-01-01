@@ -81,11 +81,16 @@ class NoiseFilter {
 
 class InputMonitor {
   public:
-    // ADCの初期化の後（失敗したときも）と、設定を読み直した後に呼ぶ。
+    // ADCの最初の初期化の後（失敗したときも）と、設定を読み直した後に呼ぶ。
     // 未校正なら、0で埋めた設定を渡す。
     void begin(const Settings& settings, TimeUs now);
 
     const InputState& step(const AdcCycle& cycle, TimeUs now);
+
+    // ADCの異常が確定した。呼び出し側は、ADCを初期化し直す。
+    bool adc_failed(TimeUs now) const {
+        return adc_candidate_ && now - adc_candidate_since_ >= kConfirmUs;
+    }
 
   private:
     struct Axis {
@@ -98,7 +103,7 @@ class InputMonitor {
         int neutral_samples = 0;
     };
 
-    bool adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled);
+    bool adc_disturbed(const Settings& s, const AdcCycle& cycle, bool stalled, TimeUs now);
     void step_axis(const AxisSettings& s, int index, const AdcCycle& cycle, bool adc_disturbed,
                    TimeUs fault_at, TimeUs now);
     void adopt(const AxisSettings& s, int index, float value);
@@ -108,6 +113,7 @@ class InputMonitor {
     Axis axes_[kAxisCount];
 
     bool adc_candidate_ = false;
+    TimeUs adc_candidate_since_ = 0;
     int adc_clean_samples_ = 0;
     std::uint32_t consecutive_bad_ = 0;
     std::uint8_t bad_counts_[100] = {};  // 直近100 msの、1周期ごとの異常なフレームの数

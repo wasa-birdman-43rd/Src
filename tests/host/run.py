@@ -26,6 +26,7 @@ LOGIC_TESTS = [
     ("整備モード", "test_maintenance.cpp", ["tail"]),
     ("Tailの設定の読み書き", "test_settings_edit.cpp", ["tail"]),
     ("Cockpitの操舵の判断", "test_cockpit_steering.cpp", ["cockpit"]),
+    ("操縦桿を読むADC", "test_ads7038.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
     ("設定の保存", "test_settings_store.cpp", ["cockpit"]),
