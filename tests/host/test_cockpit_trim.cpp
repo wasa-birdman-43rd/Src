@@ -1,0 +1,191 @@
+// Cockpitのトリムを、ボタンの波形を与えて確かめる。
+#include <cstdlib>
+#include <optional>
+
+#include "check.hpp"
+#include "logic/trim.hpp"
+
+namespace {
+
+using namespace cockpit;
+
+constexpr TimeUs kPeriod = 5'000;
+
+struct Panel {
+    Trim trim;
+    TimeUs now = 0;
+    bool up = false, down = false;
+    std::optional<std::int16_t> value;
+
+    explicit Panel(const TrimSettings& settings = kDefaultTrim, bool adopt = true) {
+        trim.begin(settings, now);
+        run(50);
+        if (adopt) trim.on_readback(0, true);
+        run(5);
+    }
+
+    void run(int ms) {
+        for (int i = 0; i < ms; i += 5) {
+            now += kPeriod;
+            value = trim.step(up, down, now);
+        }
+    }
+    void press(bool& button, int ms) {
+        button = true;
+        run(ms);
+        button = false;
+        run(50);
+    }
+};
+
+bool near(int a, int b, int tolerance) { return std::abs(a - b) <= tolerance; }
+
+void test_press() {
+    Panel panel;
+    panel.press(panel.up, 100);
+    const bool one_up = panel.value == 150;
+    panel.press(panel.up, 480);
+    const bool still_one = panel.value == 300;
+    panel.press(panel.down, 100);
+    check(one_up && still_one && panel.value == 150, "1回の押下で、必ず1段だけ変わる");
+
+    panel.press(panel.up, 5);
+    panel.press(panel.up, 10);
+    check(panel.value == 150, "10 ms以下の雑音では変わらない");
+    for (int i = 0; i < 6; ++i) {  // 押し始めと離し際に、接点が跳ねる
+        panel.up = i % 2 == 0;
+        panel.run(5);
+    }
+    panel.press(panel.up, 100);
+    panel.up = true;
+    panel.run(5);
+    panel.up = false;
+    panel.run(50);
+    check(panel.value == 300, "接点が跳ねても、1段だけ変わる");
+}
+
+void test_long_press() {
+    Panel panel;
+    panel.press(panel.up, 1500);
+    // 1段と、長押しの約1.0 s × 2500。チャタリングの分だけずれる。
+    check(near(*panel.value, 150 + 2500, 60), "長押しは、500 ms後から毎秒25 %で変わる");
+    Panel full;
+    full.press(full.down, 2900);
+    full.press(full.down, 2900);
+    check(full.value == -10000, "下限で止まる");
+    full.press(full.up, 100);
+    check(full.value == -9850, "下限から1段戻る");
+    for (int i = 0; i < 5; ++i) full.press(full.up, 2900);
+    check(full.value == 10000, "上限で止まる");
+
+    Panel custom({500, 5000});
+    custom.press(custom.up, 100);
+    Panel invalid({0, 60000});
+    invalid.press(invalid.up, 100);
+    check(custom.value == 500 && invalid.value == 150, "設定の量を使い、範囲外なら既定の量を使う");
+}
+
+void test_both() {
+    Panel panel;
+    panel.up = panel.down = true;
+    panel.run(2000);
+    check(panel.value == 0, "同時に押したら、値を変えない");
+    panel.up = panel.down = false;
+    panel.run(50);
+    panel.up = true;
+    panel.run(100);
+    panel.down = true;
+    panel.run(1000);
+    const bool kept = panel.value == 150;
+    panel.up = panel.down = false;
+    panel.run(50);
+    panel.press(panel.down, 100);
+    check(kept && panel.value == 0, "同時押しが終わったら、また使える");
+}
+
+void test_stuck() {
+    Panel panel;
+    panel.up = true;
+    panel.run(3100);
+    const int frozen = *panel.value;
+    const bool flagged = panel.trim.up_stuck() && !panel.trim.down_stuck();
+    panel.run(20000);
+    check(flagged && near(frozen, 150 + 6250, 60) && panel.value == frozen,
+          "3 s押し続けたら固着とみなし、値を固定する");
+    panel.press(panel.down, 100);
+    check(panel.value == frozen - 150, "固着しても、反対側のボタンで戻せる");
+
+    panel.up = false;
+    panel.run(900);
+    panel.press(panel.up, 100);
+    const bool ignored = panel.value == frozen - 150 && panel.trim.up_stuck();
+    panel.run(1100);
+    const bool released = !panel.trim.up_stuck();
+    panel.press(panel.up, 100);
+    check(ignored && released && panel.value == frozen, "1 s離すまで、固着したボタンを使わない");
+}
+
+void test_start() {
+    Trim trim;
+    trim.begin(kDefaultTrim, 0);
+    trim.on_readback(0, true);
+    std::optional<std::int16_t> value;
+    TimeUs now = 0;
+    const auto run = [&](bool up, int ms) {
+        for (int i = 0; i < ms; i += 5) value = trim.step(up, false, now += kPeriod);
+    };
+    run(true, 2000);
+    const bool ignored = value == 0;
+    run(false, 50);
+    run(true, 100);
+    check(ignored && value == 150, "起動時に押されていたボタンは、一度離すまで使わない");
+
+    Panel waiting(kDefaultTrim, false);
+    waiting.press(waiting.up, 100);
+    Panel holding(kDefaultTrim, false);
+    holding.down = true;
+    holding.run(1000);
+    holding.trim.on_readback(0, true);
+    holding.run(1000);
+    check(holding.value == 0, "下げるボタンも、採用の前から押していたら使わない");
+    waiting.up = true;
+    waiting.run(1000);
+    const bool silent = !waiting.value;
+    const bool refused = !waiting.trim.on_readback(1234, false) &&
+                         !waiting.trim.on_readback(10001, true) &&
+                         !waiting.trim.on_readback(-10001, true);
+    const bool adopted = waiting.trim.on_readback(-4321, true);
+    waiting.run(1000);
+    check(silent && refused && adopted && waiting.value == -4321,
+          "Tailの値を採用するまで送らず、押していたボタンは押し直すまで使わない");
+    waiting.up = false;
+    waiting.run(50);
+    waiting.press(waiting.up, 100);
+    check(!waiting.trim.on_readback(0, true) && waiting.value == -4171, "採用は、最初の1回だけ");
+}
+
+void test_corrupted_settings() {
+    bool same = true;
+    for (int bit = 0; bit < 32; ++bit) {
+        const TrimSettings settings = {100, 1000};
+        Panel panel(settings);
+        const bool found = corrupt(panel.trim, settings, bit);
+        panel.press(panel.up, 100);
+        const bool step = panel.value == kDefaultTrim.step;
+        panel.press(panel.up, 700);  // 長押しは500 ms後から200 ms
+        same &= found && step && near(*panel.value, 2 * kDefaultTrim.step + 500, 30);
+    }
+    check(same, "設定のどのビットが壊れても、初期値の量で動く");
+}
+
+}  // namespace
+
+int main() {
+    test_press();
+    test_long_press();
+    test_both();
+    test_stuck();
+    test_start();
+    test_corrupted_settings();
+    return failures == 0 ? 0 : 1;
+}

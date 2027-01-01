@@ -1,4 +1,4 @@
-#include "logic/steering.hpp"
+#include "steering.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -88,8 +88,9 @@ bool Steering::on_trim(const TrimCommand& command) {
     }
     if (trim_source_ != TrimSource::kReceived) {
         // 推定した値や残した値から切り替わるときは、舵を急に動かさない。
+        // 指令が無ければ、次の周期に、新しいトリムへ戻し直す。
         for (Axis& axis : axes_) {
-            if (axis.phase == AxisPhase::kNormal) axis.phase = AxisPhase::kCatchUp;
+            if (axis.phase != AxisPhase::kWaiting) axis.phase = AxisPhase::kCatchUp;
         }
     }
     std::copy(std::begin(command.trim), std::end(command.trim), trim_);

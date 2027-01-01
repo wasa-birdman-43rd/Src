@@ -4,14 +4,16 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "core/types.hpp"
 #include "protocol/can_messages.hpp"
 
 namespace tail {
 
-// 軸の番号。配列の添字に使う。
-inline constexpr int kRudder = 0;
-inline constexpr int kElevator = 1;
-inline constexpr int kAxisCount = 2;
+using core::is_normalized;
+using core::kAxisCount;
+using core::kElevator;
+using core::kRudder;
+using core::TimeUs;
 
 // ICSで指令できる位置の範囲。0を送るとサーボが脱力するので、範囲外は送らない。
 inline constexpr int kIcsMin = 3500;
@@ -32,10 +34,6 @@ struct AxisSettings {
 struct Settings {
     AxisSettings axis[kAxisCount];
 };
-
-inline bool is_normalized(int value) {
-    return value >= protocol::kCommandMin && value <= protocol::kCommandMax;
-}
 
 inline bool is_valid(const AxisSettings& s) {
     constexpr int kMaxRange = kIcsMax - kIcsMin;

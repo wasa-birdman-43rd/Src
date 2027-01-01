@@ -8,11 +8,9 @@
 #include <optional>
 
 #include "core/sealed.hpp"
-#include "logic/settings.hpp"
+#include "settings.hpp"
 
 namespace tail {
-
-using TimeUs = std::int64_t;  // 起動してからの時刻 [µs]
 
 // 「仮」の値は、実機で測ってから決める。
 inline constexpr TimeUs kCommandTimeoutUs = TimeUs{protocol::kTimeoutMs} * 1000;
