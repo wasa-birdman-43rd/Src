@@ -30,7 +30,7 @@ constexpr char kTag[] = "measurement";
 constexpr core::TimeUs kAltitudeStaleUs = 500'000;  // 計測基板の仕様書 §8（案）
 constexpr core::TimeUs kRecordStaleUs = 5'000'000;  // 仮
 
-// 外部WDTの条件にするタスク。記録の書込みは、カードの遅れで数秒止まり得るので含めない（提案）。
+// 外部WDTの条件にするタスク。記録の書込みは、カードの遅れで数秒止まり得るので含めない（計測基板の仕様書 §6）。
 // 止まったことは、LEDとstatusで分かる（recording_now）。
 enum Monitored { kMeasureTask, kMonitoredCount };
 board::Beats<kMonitoredCount> beats;

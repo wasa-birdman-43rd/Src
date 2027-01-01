@@ -44,7 +44,7 @@ constexpr std::uint8_t kChipId = 0x00, kError = 0x01, kFifoFill = 0x15, kFifoDat
                        kAccConf = 0x20, kGyrConf = 0x21, kFifoConf = 0x36, kCommand = 0x7E;
 constexpr std::uint16_t kSoftReset = 0xDEAF;
 constexpr std::uint16_t kFifoAccGyrTime = 0x0700;
-// 高性能モード、帯域はODR/4、200 Hz。レンジは仮で、加速度±4 g、角速度±250 度/s。
+// 高性能モード、帯域はODR/4、200 Hz。測定範囲は、加速度±4 g、角速度±250 度/s（仕様書 §8）。
 constexpr std::uint16_t kConf = 0x7000 | 0x0080 | 0x0010 | 0x0009;
 constexpr std::uint16_t kTicksPerFrame = 128;  // 5 ms ÷ 39.0625 µs
 constexpr std::size_t kFrameWords = sizeof(logfmt::ImuFrame) / 2;
