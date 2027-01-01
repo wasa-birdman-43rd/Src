@@ -1,6 +1,6 @@
 このアプリには、次の部品が入っている。
 
-- AndroidX（The Android Open Source Project）、Kotlin標準ライブラリ（JetBrains s.r.o.）、Apache Cordova：Apache License 2.0
+- AndroidX（The Android Open Source Project）、Guavaのlistenablefuture（Google）、Kotlinの標準ライブラリとkotlinx、annotations（JetBrains s.r.o.）、JSpecify、Apache Cordova：Apache License 2.0
 - Capacitor、text-to-speechのプラグイン：MIT License（下に続く）
 
 地図のデータと予報の出典は、画面の地図の下に出している。
