@@ -217,6 +217,8 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 #data dt, #data dd { border-bottom: 1px solid #d5dadf; padding: 2px 0; }
 #data dd { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chase #notice { z-index: 2; }
+/* スマホでは地図が低いので、知らせの帯を薄くして、行き先を隠さない */
+.chase:not(.wide) > #stage[data-notice] #notice { font-size: calc(var(--u) * 11); line-height: calc(var(--u) * 15); }
 .chase #foot { z-index: 2; }
 .chase #plans, .chase #views { flex: 1 1 40%; }
 #views { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
@@ -226,7 +228,7 @@ body:has(#settings[open]) #desk { visibility: hidden; }
 .chase:not(.wide) > #stage[data-view="graph"] #graphs, .chase:not(.wide) > #stage[data-view="list"] #data { display: block; }
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#graphs, #data) { margin-bottom: 38px; }
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) #foot { left: 0; right: 0; bottom: 0; height: 38px; padding: 3px 8px 1px; background: #fff; justify-content: end; }
-.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]):not([data-notice=""]) :is(#graphs, #data) { margin-top: calc(var(--u) * 22.6); }
+.chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]):not([data-notice=""]) :is(#graphs, #data) { margin-top: calc(var(--u) * 15); }
 /* 傾きと舵角は、グラフと一覧にもあるので、その分を広く使う */
 .chase:not(.wide) > #stage:is([data-view="graph"], [data-view="list"]) :is(#lean, #rudder, #elevator) { display: none; }
 /* 出しているものに使うボタンだけを出す */

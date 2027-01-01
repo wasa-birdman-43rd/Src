@@ -6,6 +6,8 @@
     dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', mesh: '#e3a6f0', ahead: '#ff9a3c', aheadFill: '#55300f', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
   };
 
+  const AHEAD = 300; // 「そば」で区域の知らせが出ている間に、自機から前へ見せる距離 [m]【仮】
+
   class MapView {
     constructor(canvas) {
       this.canvas = canvas;
@@ -15,6 +17,7 @@
     setSite(site, field) {
       this.site = site;
       this.field = field;
+      this.view = null;
       const toXY = site.proj.toXY;
       const a = toXY(site.venue.all.sw);
       const b = toXY(site.venue.all.ne);
@@ -77,8 +80,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, pins, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, pins, alert, cover = 0, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -92,6 +95,7 @@
       const g = this.g;
       const c = (this.c = COLORS[look.color]);
       this.u = u *= px;
+      cover *= px;
       const all = look.range === 'all' || !last;
       const north = all || look.up === 'north';
       const turn = north ? 0 : last.dir;
@@ -104,9 +108,17 @@
       const close = look.range === 'close';
       const apart = close && chaser && last ? Core.dist(last.pos, chaser) : 0;
       const tall = Math.max(this.site.venue.range[look.range], Math.min(1000, (apart * h) / Math.max(h * 0.2, h * 0.58 - u * 18)));
-      const s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / tall;
+      let s = all ? Math.min(w / (box.x1 - box.x0), room / (box.y1 - box.y0)) : h / tall;
       const ox = w / 2;
-      const oy = north ? top + room / 2 : h * (close ? 0.42 : 0.68); // 進む向きが上のときは、前を広く取る
+      let oy = north ? top + room / 2 : h * (close ? 0.42 : 0.68); // 進む向きが上のときは、前を広く取る
+      if (close && alert) {
+        // 「そば」のままでは、区域に入る場所が画面の外か、知らせの帯の下になる。知らせの間だけ、自機を下げて、行き先まで入るように広げる
+        const ahead1 = ahead && last ? Core.dist(last.pos, ahead.at) * 1.2 : 0;
+        const end = h - u * 13; // 下の札の上の端
+        oy = north ? (cover + end) / 2 : Math.max(h * 0.5, end - u * 7);
+        s = Math.min(s, (oy - cover - u * 3) / Math.max(AHEAD, ahead1));
+      }
+      [s, oy] = this.glide(close, s, oy);
       const cos = Math.cos(-turn * RAD);
       const sin = Math.sin(-turn * RAD);
       const at = ([x, y]) => {
@@ -124,7 +136,7 @@
       else this.drawField(world, screen, s, w, h);
 
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
-      const taken = [[w - u * 18, 0, w, u * 16], [0, 0, u * 38, u * 12]];
+      const taken = [[w - u * 18, 0, w, u * 16], [0, close && alert ? cover : 0, u * 38, (close && alert ? cover : 0) + u * 12]];
       if (look.wind === '1') taken.push([w - u * 25, u * 14, w, u * 50]);
       // 地図を引いて矢印が重なるときは、1つおき、2つおきに間引く
       const skip = Math.max(1, Math.ceil((u * 6.5) / (s * 5560)));
@@ -187,7 +199,7 @@
         if (!own || Math.hypot(q[0] - own[0], q[1] - own[1]) > u * 7) this.drawChaser(...q);
       }
       this.drawNorth(w - u * 10, u * 10, -turn * RAD);
-      this.drawScale(s, h);
+      this.drawScale(s, h, close && alert ? cover : 0);
       if (look.wind === '1') this.drawWind(w - u * 11, u * 31, wind, turn);
     }
 
@@ -422,6 +434,19 @@
       this.label(`風 ${wind ? n : '—'}`, x, y + u * (clear ? 10.5 : 0), u * 7);
     }
 
+    // 「そば」の広さと自機の位置を、0.3秒ほどかけて変える。急に跳ぶと、どこを見ていたか分からなくなるため。
+    glide(close, s, oy) {
+      const ms = performance.now();
+      const old = this.view;
+      if (close && old && ms - old.ms < 1000) {
+        const k = 1 - Math.exp((old.ms - ms) / 150);
+        s = old.s * (s / old.s) ** k;
+        oy = old.oy + (oy - old.oy) * k;
+      }
+      this.view = close ? { s, oy, ms } : null;
+      return [s, oy];
+    }
+
     onLake(k) {
       if (!this.site.shore) return true;
       const key = `${k.lat} ${k.lon}`;
@@ -484,13 +509,13 @@
     }
 
     // 距離の目安。画面の高さの3割に収まる、切りのよい長さにする。
-    drawScale(s, h) {
+    drawScale(s, h, top = 0) {
       const g = this.g;
       const u = this.u;
       const max = Math.min((h * 0.3) / s, (u * 32) / s);
       const len = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10].find((d) => d <= max) || 10;
       const x = u * 4;
-      const y = u * 5;
+      const y = top + u * 5;
       const line = () => {
         g.beginPath();
         g.moveTo(x, y - u * 1.6);

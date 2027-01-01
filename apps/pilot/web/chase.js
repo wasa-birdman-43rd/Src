@@ -67,7 +67,7 @@
     text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit + (forecast.own ? 'を加工' : '') : ''));
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, pins: session.demo.pins, ahead, look, u });
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, pins: session.demo.pins, ahead, alert: !!at, cover: say ? $('notice').offsetHeight : 0, look, u });
   }
 
   // ---- 一覧 ----
