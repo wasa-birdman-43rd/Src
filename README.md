@@ -2,7 +2,7 @@
 
 操舵基板（Cockpit・Tail）のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。ADC、CAN、サーボの通信は未実装です。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。
+> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。PCからUSBで、基板の種類、版、状態を読めます。ADC、CAN、サーボの通信は未実装です。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -19,10 +19,12 @@
 | `firmware/common/board/external_watchdog.hpp` | 外部ウォッチドッグへの信号。操舵に必要なタスクが進んだときだけ反転する |
 | `firmware/common/platform/tasks.hpp` | 操舵に必要なタスクを一定の周期で動かし、内蔵ウォッチドッグで見張る |
 | `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
+| `firmware/common/protocol/usb_line.hpp`、`firmware/common/platform/usb_service.hpp` | PCからUSBで届いた要求に答える |
 | `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、設定の保存、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、設定の保存、USBの要求と応答、Docsとの一致 |
+| `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 
 ## ビルドと書込み
@@ -51,6 +53,18 @@ pio run -d firmware/tail                  # ビルド
 pio run -d firmware/tail -t upload        # USBから書込み
 pio device monitor -d firmware/tail       # ログを見る
 ```
+
+### 基板の状態を読む
+
+USBでつないだ基板に、種類と版（`hello`）か、状態（`status`）を聞きます。読むだけで、設定や動作は変わりません。[pyserial](https://pypi.org/project/pyserial/) が必要です。ログ表示を開いていると同じポートを使えないので、先に閉じてください。
+
+```sh
+pip install pyserial
+python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に変える
+python tools/board_usb.py COM5 status
+```
+
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。舵の状態、電圧、電流は未実装なので、まだ出ません。
 
 ### 版の記録と設定の変更
 
