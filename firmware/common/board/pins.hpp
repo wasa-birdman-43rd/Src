@@ -27,6 +27,7 @@
 
 #if defined(BOARD_COCKPIT) && !defined(BOARD_TAIL)
 #define BOARD_PINS_SPECIFIC(X)                                                  \
+    X(kLedTailOk, 6)  /* 緑、HIGHで点灯。Tailとの通信を示す */                  \
     X(kSdD3, 8)       /* SDMMC 1ビットでは入力・プルなし */                     \
     X(kSdClk, 9)                                                                \
     X(kSdCmd, 10)                                                               \
