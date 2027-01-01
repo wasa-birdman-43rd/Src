@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""USBでつないだ基板に要求を1つ送り、応答を表示する。
+"""USBでつないだ基板の状態を読む。Tailでは、整備モードで舵を1台ずつ動かせる。
 
 使い方: python tools/board_usb.py ポート名 hello
         python tools/board_usb.py ポート名 status
+        python tools/board_usb.py ポート名 maint     整備モード（Tailだけ）
 
 pyserialが必要（pip install pyserial）。形式の正本は、Docsの maintenance_tool.md §11。
 """
 
 import binascii
+import re
 import sys
+import threading
 import time
 
 
@@ -49,6 +52,68 @@ def ask(port, command, timeout=2.0):
     raise TimeoutError("応答が無い")
 
 
+MAINTENANCE_HELP = """整備モードに入った。舵は今の位置で止まっている。位置の単位はICSの目盛り。
+  r 7550      ラダーを7550へゆっくり動かす。エレベーターは r の代わりに e
+  r +5        今の目標から5だけ動かす。-5 も同じ
+  s           止める
+  q           終わる。基板は再起動し、通常に戻る"""
+
+
+def maintain(port, read=input, show=print):
+    """整備モードに入り、打ち込まれたとおりに舵を動かす。"""
+    lock = threading.Lock()  # 応答が返るまで、次の要求を送らない
+    finished = threading.Event()
+
+    def send(command, timeout=2.0):
+        with lock:
+            return ask(port, command, timeout)
+
+    def keep_alive():
+        # 3 s届かないと基板が再起動するので、1回失敗しても間に合う間隔で送る。
+        while not finished.wait(1.0):
+            try:
+                ok, _ = send("maint_keep", 0.5)
+            except (OSError, TimeoutError):
+                ok = False
+            if not ok:
+                show("基板から応答が無い。続くときは、qで終わってやり直す")
+
+    def targets():
+        values = send("status")[1]
+        return {"r": int(values["rudder_position"]), "e": int(values["elevator_position"])}
+
+    ok, values = send("maint_enter")
+    if not ok:
+        show(f"整備モードに入れない: {values['code']}")
+        return 1
+    threading.Thread(target=keep_alive, daemon=True).start()
+    try:
+        show(MAINTENANCE_HELP)
+        target = targets()
+        while (text := read("> ").strip()) != "q":
+            jog = re.fullmatch(r"([re]) *([+-]?)(\d+)", text)
+            if jog:
+                axis, sign, number = jog.groups()
+                position = int(sign + number) + (target[axis] if sign else 0)
+                name = {"r": "rudder", "e": "elevator"}[axis]
+                ok, values = send(f"jog axis={name} to={position}")
+                if ok:
+                    target[axis] = position
+                show(f"{name} → {position}" if ok else f"動かせない: {values['code']}")
+            elif text == "s":
+                send("jog_stop")
+                target = targets()
+                show(f"止めた。ラダー {target['r']}、エレベーター {target['e']}")
+            elif text:
+                show(MAINTENANCE_HELP)
+    except (EOFError, KeyboardInterrupt):
+        pass
+    finally:
+        finished.set()
+        send("maint_exit")
+    return 0
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
@@ -57,6 +122,8 @@ def main():
     # DTRとRTSは両方とも有効のまま開く。片方だけを切り替えると、基板が再起動することがある。
     try:
         with serial.serial_for_url(sys.argv[1], baudrate=115200, write_timeout=2) as port:
+            if sys.argv[2] == "maint":
+                return maintain(port)
             ok, values = ask(port, sys.argv[2])
     except (serial.SerialException, TimeoutError) as error:
         sys.exit(f"{sys.argv[1]} と通信できない: {error}")

@@ -1,6 +1,6 @@
 // Tail操舵基板のファームウェア。
 //
-// 操舵の判断とサーボの通信は動いているが、CANが未実装なので、位置を読むだけで舵は動かさない。
+// CANが未実装なので、舵の位置を読むだけで、整備モードのほかでは舵を動かさない。
 #include <atomic>
 #include <optional>
 
@@ -10,6 +10,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "logic/ics.hpp"
+#include "logic/maintenance.hpp"
 #include "logic/settings.hpp"
 #include "logic/steering.hpp"
 #include "platform/settings_nvs.hpp"
@@ -41,6 +42,13 @@ struct ServoState {
     std::atomic<bool> fault = false;
 } servo_state[core::kAxisCount];
 
+// 整備モードの要求。USBの側が要求を書き、操舵のタスクが、番号をそろえて答える。
+std::atomic<tail::MaintenanceRequest> maintenance_request;
+std::atomic<const char*> maintenance_answer = nullptr;
+std::atomic<std::uint8_t> maintenance_answered = 0;
+std::atomic<bool> in_maintenance = false;
+static_assert(decltype(maintenance_request)::is_always_lock_free);
+
 // 位置を送って動かす。送るものが無ければ、動かさずに位置だけを読む。
 void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
                    std::optional<std::int16_t> target) {
@@ -52,13 +60,40 @@ void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
     if (!position) ++servo_state[axis].no_reply;
 }
 
+// 新しい要求があれば行う。通常へ戻る時刻になったら、再起動する。
+void update_maintenance(tail::Maintenance& maintenance, core::TimeUs now) {
+    const tail::MaintenanceRequest request = maintenance_request;
+    if (request.sequence != maintenance_answered) {
+        maintenance_answer = maintenance.handle(request, now);
+        maintenance_answered = request.sequence;
+    }
+    if (maintenance.restart_required(now)) esp_restart();
+}
+
+// USBの側から呼ぶ。操舵のタスクが答えるまで待つ。
+const char* request_maintenance(const usb::Request& usb_request) {
+    static std::uint8_t sequence = 0;
+    std::optional<tail::MaintenanceRequest> request = tail::parse_maintenance(usb_request);
+    if (!request) return "err code=unknown_command";
+    request->sequence = ++sequence;
+    maintenance_request = *request;
+    for (int i = 0; i < 10; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (maintenance_answered == sequence) return maintenance_answer;
+    }
+    return "err code=no_answer";
+}
+
 void steering_task(void*) {
     static tail::IcsUart uart;
     uart.begin();
     static tail::Steering steering(retained);
     steering.begin(stored ? std::optional(stored->value) : std::nullopt,
                    platform::restarted_by_fault(), esp_timer_get_time());
+    static tail::Maintenance maintenance(steering);
     platform::run_periodic(10, &beats[kSteeringTask], [](core::TimeUs now) {
+        update_maintenance(maintenance, now);
+        in_maintenance = steering.holding();
         const tail::Output output = steering.step(now);
         // 残したRAMの値を次の起動で使えるように、パニックとして再起動する（2027-01-01決定）。
         if (output.restart_required) esp_system_abort("settings corrupted");
@@ -75,6 +110,20 @@ const char* settings_state() {
     if (!stored) return "none";
     if (!tail::is_valid(stored->value)) return "invalid";
     return stored->only_copy ? "only_copy" : "ok";
+}
+
+void add_status(usb::Reply& reply) {
+    const auto& [rudder, elevator] = servo_state;
+    reply.add("watchdog", steering_control.watched() && monitor_control.watched());
+    reply.add("settings", settings_state());
+    reply.add("maintenance", in_maintenance);
+    reply.add("rudder_position", rudder.position);
+    reply.add("elevator_position", elevator.position);
+    reply.add("rudder_no_reply", rudder.no_reply);
+    reply.add("elevator_no_reply", elevator.no_reply);
+    reply.add("steering_count", beats[kSteeringTask].load());
+    reply.add("steering_stack_free", steering_control.stack_free());
+    reply.add("monitor_stack_free", monitor_control.stack_free());
 }
 
 }  // namespace
@@ -103,20 +152,9 @@ extern "C" void app_main() {
     board::drive(board::pin::kLedError, false);
     for (unsigned i = 0;; ++i) {
         if (i % 50 == 0) gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        const auto& [rudder, elevator] = servo_state;
         gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError),
-                       rudder.fault || elevator.fault);
-        usb_service.poll([&](usb::Reply& reply) {
-            reply.add("watchdog", steering_control.watched() && monitor_control.watched());
-            reply.add("settings", settings_state());
-            reply.add("rudder_position", rudder.position);
-            reply.add("elevator_position", elevator.position);
-            reply.add("rudder_no_reply", rudder.no_reply);
-            reply.add("elevator_no_reply", elevator.no_reply);
-            reply.add("steering_count", beats[kSteeringTask].load());
-            reply.add("steering_stack_free", steering_control.stack_free());
-            reply.add("monitor_stack_free", monitor_control.stack_free());
-        });
+                       servo_state[core::kRudder].fault || servo_state[core::kElevator].fault);
+        usb_service.poll(add_status, request_maintenance);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

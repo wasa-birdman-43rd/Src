@@ -163,6 +163,7 @@ void Steering::step_axis(const AxisSettings& s, int index, bool fresh, TimeUs el
     const float target = surface_position(s, commanded ? command_.stick[index] : 0, trim_[index]);
     switch (axis.phase) {
         case AxisPhase::kWaiting:
+        case AxisPhase::kHolding:
             return;
         case AxisPhase::kNormal:
             axis.position = target;
@@ -187,7 +188,49 @@ void Steering::step_axis(const AxisSettings& s, int index, bool fresh, TimeUs el
     }
 }
 
+bool Steering::hold(TimeUs now) {
+    if (!holding_ && is_fresh(now)) return false;
+    holding_ = true;
+    // ここから動かした分は残さない。再起動した後は、サーボから位置を読む。
+    retained_.seal({});
+    return true;
+}
+
+void Steering::stop_jog() {
+    for (int i = 0; i < kAxisCount; ++i) hold_target_[i] = axes_[i].position;
+}
+
+bool Steering::jog(int axis, int target) {
+    // 仮。動かせる範囲は、機構の当たる位置が決まったら狭める。
+    if (axes_[axis].phase != AxisPhase::kHolding || target < kIcsMin || target > kIcsMax) {
+        return false;
+    }
+    stop_jog();
+    hold_target_[axis] = static_cast<float>(target);
+    return true;
+}
+
+Output Steering::step_holding(TimeUs elapsed) {
+    Output output;
+    const float max_change = static_cast<float>(kJogPerSecond) * elapsed / 1'000'000;
+    for (int i = 0; i < kAxisCount; ++i) {
+        Axis& axis = axes_[i];
+        if (!axis.position_known) continue;
+        if (axis.phase != AxisPhase::kHolding) {
+            axis.phase = AxisPhase::kHolding;
+            hold_target_[i] = axis.position;
+        }
+        axis.position = move_toward(axis.position, hold_target_[i], max_change);
+        output.position[i] = static_cast<std::int16_t>(std::lround(axis.position));
+    }
+    return output;
+}
+
 Output Steering::step(TimeUs now) {
+    const TimeUs elapsed = std::clamp<TimeUs>(now - last_step_at_, 0, kMaxStepUs);
+    last_step_at_ = now;
+    if (holding_) return step_holding(elapsed);
+
     Output output;
     if (inhibited_) return output;
 
@@ -197,10 +240,7 @@ Output Steering::step(TimeUs now) {
         return output;
     }
 
-    const TimeUs elapsed = std::clamp<TimeUs>(now - last_step_at_, 0, kMaxStepUs);
-    last_step_at_ = now;
-    const bool fresh = now - last_command_at_ < kCommandTimeoutUs;
-
+    const bool fresh = is_fresh(now);
     estimate_trim_if_needed(settings, fresh, now);
     for (int i = 0; i < kAxisCount; ++i) {
         step_axis(settings.axis[i], i, fresh, elapsed);

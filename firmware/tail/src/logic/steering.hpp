@@ -19,6 +19,7 @@ inline constexpr TimeUs kCatchUpFullTravelUs = 300'000;  // 仮。中立から�
 inline constexpr TimeUs kTrimWaitUs = 300'000;           // 仮。トリムを待ってから推定するまで
 inline constexpr TimeUs kMaxStepUs = 20'000;  // 仮。周期が遅れても、1回に進める時間の上限
 inline constexpr int kServoFaultCount = 5;    // 仮。続けて返信が無ければ、サーボの異常とみなす回数
+inline constexpr int kJogPerSecond = 500;     // 仮。整備で動かす速さ [目盛り/s]。約17度/s
 inline constexpr int kTrimEstimateLimit = 100;  // 推定を発進時のトリムから離してよい量 [目盛り]
 
 // CANから取り出した後の指令。ペイロードの形は未凍結なので、ここでは決めない。
@@ -46,6 +47,7 @@ enum class AxisPhase : std::uint8_t {
     kNormal,     // 指令のとおりに動かす
     kReturning,  // トリムの位置へ戻している
     kAtTrim,     // トリムの位置で待つ。離れていれば、追いつき中と同じ速さで動かす
+    kHolding,    // 整備モード。指令を使わず、hold_target_で止める
 };
 
 enum class TrimSource : std::uint8_t { kUnknown, kEstimated, kRetained, kReceived };
@@ -74,6 +76,16 @@ class Steering {
     [[nodiscard]] bool on_stick(const StickCommand& command, TimeUs received_at);
     [[nodiscard]] bool on_trim(const TrimCommand& command);
 
+    // 整備モードに入る。以後は指令を使わず、今の位置を保つ。通常へ戻すには再起動する。
+    // 指令が届いている間は入らず、falseを返す。設定が無くても入れる。
+    [[nodiscard]] bool hold(TimeUs now);
+    bool holding() const { return holding_; }
+
+    // 整備モードで、1台だけをtargetへゆっくり動かす。もう1台は、その場で止める。
+    // 範囲外か、今の位置を読めていなければ、falseを返す。
+    [[nodiscard]] bool jog(int axis, int target);
+    void stop_jog();
+
     // 操舵の周期ごとに呼ぶ。
     Output step(TimeUs now);
 
@@ -98,11 +110,15 @@ class Steering {
     void save_retained();
     void estimate_trim_if_needed(const Settings& settings, bool fresh, TimeUs now);
     void step_axis(const AxisSettings& s, int index, bool fresh, TimeUs elapsed);
+    Output step_holding(TimeUs elapsed);
+    bool is_fresh(TimeUs now) const { return now - last_command_at_ < kCommandTimeoutUs; }
 
     core::Sealed<RetainedState>& retained_;
     core::Sealed<Settings> settings_{};
     bool inhibited_ = true;
     bool position_retained_ = false;
+    bool holding_ = false;
+    float hold_target_[kAxisCount] = {};
 
     Axis axes_[kAxisCount];
     std::int16_t trim_[kAxisCount] = {};

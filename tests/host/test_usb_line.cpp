@@ -33,8 +33,32 @@ void test_request() {
     check(receive(reader, "$1 hello*e648\n") == "1:hello;", "CRCは小文字でもよい");
     check(receive(reader, "I (99) tail: settings=ok\n\n$2 status*1BB8\n") == "2:status;",
           "ログと空の行を読み飛ばす");
-    check(receive(reader, with_crc("4294967295 get x=-1")) == "4294967295:get x=-1;",
-          "番号は32ビットまで。引数はそのまま渡す");
+    check(receive(reader, with_crc("4294967295 get x=-1")) == "4294967295:get;",
+          "番号は32ビットまで");
+}
+
+void test_arguments() {
+    const usb::Request request{1, "jog", "axis=rudder to=-7550 too=1 bad=1x empty= big=2147483648"};
+    check(request.text("axis") == "rudder" && request.text("bad") == "1x", "引数を読む");
+    check(request.number_of("to") == -7550 && request.number_of("too") == 1, "整数の引数を読む");
+    bool absent = true;
+    for (const char* key : {"ax", "axis=rudder", "empty", "none", ""}) {
+        absent &= request.text(key).empty();
+    }
+    for (const char* key : {"axis", "bad", "empty", "big", "none"}) {
+        absent &= !request.number_of(key);
+    }
+    check(absent, "無い引数と、整数でない引数を見分ける");
+    check(usb::Request{1, "hello", ""}.text("axis").empty(), "引数が無くてもよい");
+
+    usb::LineReader reader;
+    std::string body;
+    for (const char c : with_crc("7 jog axis=rudder  to=5 ")) {
+        const auto line = reader.push(c);
+        const auto parsed = line ? usb::parse_request(*line) : std::nullopt;
+        if (parsed) body = std::string(parsed->command) + "|" + std::string(parsed->arguments);
+    }
+    check(body == "jog|axis=rudder  to=5 ", "コマンドと引数を分ける");
 }
 
 void test_rejected() {
@@ -99,6 +123,7 @@ void test_reply() {
 
 int main() {
     test_request();
+    test_arguments();
     test_rejected();
     test_length();
     test_reply();
