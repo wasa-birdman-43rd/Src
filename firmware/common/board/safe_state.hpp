@@ -33,12 +33,14 @@ inline void enter_safe_state() {
     drive(pin::kCanStb, true);  // CANトランシーバをスタンバイにする
     release(pin::kWdi);         // Hi-Zの間、TPS3823のウォッチドッグは止まる
 
-#if defined(BOARD_COCKPIT)
+#if defined(BOARD_COCKPIT) || defined(BOARD_MEASUREMENT)
     // SD電源を切る前に信号線を離し、カードへの逆給電を防ぐ。
     release(pin::kSdClk);
     release(pin::kSdCmd);
     release(pin::kSdD0);
+#if defined(BOARD_COCKPIT)
     release(pin::kSdD3);
+#endif
     drive(pin::kSdPowerEn, false);
 #elif defined(BOARD_TAIL)
     drive(pin::kIcsEn, false);  // ICSバスを駆動しない
