@@ -35,7 +35,7 @@
 
 ## 確認
 
-- `pio run -d firmware/cockpit` と `pio run -d firmware/tail` が通ること。
+- `pio run -d firmware/cockpit`、`pio run -d firmware/tail`、`pio run -d firmware/measurement` が通ること。
 - 共通ヘッダを変えたら `python3 tests/host/run.py` が通ること（g++が必要。無ければGitHub Actionsの結果で確認する）。
 - `firmware/` を変えたら `python3 tests/check_rules.py` が通ること（g++とclang-tidyが必要。無ければGitHub Actionsの結果で確認する）。
 - 検査を通すために、テストを消したり条件を緩めたりしない。

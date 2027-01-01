@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ビルド結果を検査し、書込みパッケージ（zip）とELFを作る。
 
-使い方: python3 tools/package.py <cockpit|tail> <コミットのハッシュ> [リリースの版]
+使い方: python3 tools/package.py <cockpit|tail|measurement> <コミットのハッシュ> [リリースの版]
 出力先: dist/
 
 zipの中身の正本は、Docsの specifications/maintenance_tool.md §8.1。
@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BOARDS = ("cockpit", "tail")
+BOARDS = ("cockpit", "tail", "measurement")
 OFFSETS = {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "firmware.bin": 0x10000}
 CHIP_ESP32S3 = 9
 

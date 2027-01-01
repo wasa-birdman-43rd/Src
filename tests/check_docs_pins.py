@@ -45,25 +45,42 @@ NAMES = {
     "ICS_TX": "kIcsTx",
     "ICS_EN": "kIcsEn",
     "ICS_RX": "kIcsRx",
+    "RPM_PROP": "kRpmProp",
+    "RPM_WIND": "kRpmWind",
+    "LORA_RXD": "kLoraRx",
+    "LORA_AUX": "kLoraAux",
+    "LORA_TXD": "kLoraTx",
+    "GNSS_TXD": "kGnssTx",
+    "GNSS_RXD": "kGnssRx",
+    "GNSS_PPS": "kGnssPps",
+    "I2C_FLT_SDA": "kFlightSda",
+    "I2C_FLT_SCL": "kFlightScl",
+    "EXT_IO1": "kExtIo1",
+    "EXT_IO2": "kExtIo2",
+    "U0TXD": "kUart0Tx",
+    "ALT_RXD": "kUart0Rx",
 }
 
 SPECS = {
     "Cockpit": "specifications/cockpit_control_board_spec.md",
     "Tail": "specifications/tail_control_board_spec.md",
+    "計測": "specifications/measurement_board_spec.md",
 }
 
 
 def code_pins():
     text = PINS.read_text(encoding="utf-8")
-    common, rest = text.split("#if defined(BOARD_COCKPIT)", 1)
+    common, rest = text.split("#if defined(BOARD_COCKPIT)\n", 1)
     cockpit, rest = rest.split("#elif defined(BOARD_TAIL)", 1)
-    tail = rest.split("#else", 1)[0]
+    tail, rest = rest.split("#elif defined(BOARD_MEASUREMENT)", 1)
+    measurement = rest.split("#endif", 1)[0]
 
     def parse(part):
         return {name: int(gpio) for name, gpio in re.findall(r"X\((k\w+), (\d+)\)", part)}
 
     shared = parse(common)
-    return {"Cockpit": {**shared, **parse(cockpit)}, "Tail": {**shared, **parse(tail)}}
+    boards = {"Cockpit": cockpit, "Tail": tail, "計測": measurement}
+    return {board: {**shared, **parse(part)} for board, part in boards.items()}
 
 
 def split_row(line):

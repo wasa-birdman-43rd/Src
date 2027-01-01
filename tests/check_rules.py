@@ -77,7 +77,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
         work = Path(directory)
         sources = []
-        for board in ("cockpit", "tail"):
+        for board in ("cockpit", "tail", "measurement"):
             for path in sorted((FIRMWARE / board / "src" / "logic").glob("*.cpp")):
                 sources.append((path.relative_to(ROOT).as_posix(), path, board))
             sources.append((f"firmware/{board} と common のヘッダ", headers_of(board, work), board))

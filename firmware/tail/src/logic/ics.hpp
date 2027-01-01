@@ -28,7 +28,7 @@ std::optional<int> move(Bus& bus, int id, int position) {
     const std::array<std::uint8_t, 3> command = {static_cast<std::uint8_t>(0x80 | id),
                                                  static_cast<std::uint8_t>(position >> 7),
                                                  static_cast<std::uint8_t>(position & 0x7F)};
-    std::array<std::uint8_t, 3> reply;
+    std::array<std::uint8_t, 3> reply{};
     // 返信の先頭は、サーボの番号。ただし、115200 bpsの番号0だけは0x80になる（p.13）。
     if (!bus.exchange(command, reply) || reply[0] != (id == 0 ? 0x80 : id)) return std::nullopt;
     return join_position(reply[1], reply[2]);
@@ -39,7 +39,7 @@ template <typename Bus>
 std::optional<int> measure(Bus& bus, int id) {
     constexpr std::uint8_t kPosition = 0x05;
     const std::array<std::uint8_t, 2> command = {static_cast<std::uint8_t>(0xA0 | id), kPosition};
-    std::array<std::uint8_t, 4> reply;
+    std::array<std::uint8_t, 4> reply{};
     if (!bus.exchange(command, reply) || reply[0] != (0x20 | id) || reply[1] != kPosition) {
         return std::nullopt;
     }
