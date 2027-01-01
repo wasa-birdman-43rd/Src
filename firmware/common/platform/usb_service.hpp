@@ -1,0 +1,71 @@
+// USBから届いた要求に答える。コマンドの正本は、Docsの maintenance_tool.md §11.2。
+//
+// ログと同じ標準入出力を使う。PCが受け取らないときは、ESP-IDFが最大約50 ms待ってから捨てる。
+#pragma once
+
+#include <unistd.h>
+
+#include <cstdio>
+
+#include "esp_app_desc.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "protocol/usb_line.hpp"
+#include "settings/store.hpp"
+
+namespace platform {
+
+class UsbService {
+  public:
+    explicit UsbService(const settings::Owner& owner) : owner_(owner) {}
+
+    // 操舵より優先度の低いタスクから、短い間隔で呼ぶ。届いていなければすぐ戻る。
+    // add_statusは、statusの応答に基板ごとの値を足す。
+    template <typename AddStatus>
+    void poll(AddStatus add_status) {
+        char c;
+        // 送られ続けても、1行の長さごとに戻る。
+        for (std::size_t i = 0; i < usb::kMaxLine && read(STDIN_FILENO, &c, 1) == 1; ++i) {
+            const auto line = reader_.push(c);
+            const auto request = line ? usb::parse_request(*line) : std::nullopt;
+            if (request) answer(*request, add_status);
+        }
+    }
+
+  private:
+    template <typename AddStatus>
+    void answer(const usb::Request& request, AddStatus add_status) {
+        const bool hello = request.command == "hello";
+        const bool status = request.command == "status";
+        usb::Reply reply(request.number, hello || status ? "ok" : "err code=unknown_command");
+        if (hello) add_hello(reply);
+        if (status) {
+            reply.add("uptime_ms", esp_timer_get_time() / 1000);
+            reply.add("reset_reason", esp_reset_reason());
+            reply.add("main_stack_free", uxTaskGetStackHighWaterMark(nullptr));
+            add_status(reply);
+        }
+        const std::string_view line = reply.finish();
+        write(STDOUT_FILENO, line.data(), line.size());
+        fsync(STDOUT_FILENO);  // 長さが64の倍数だと、これが無ければPCに届かないことがある
+    }
+
+    void add_hello(usb::Reply& reply) const {
+        const auto& m = owner_.mac;
+        char mac[13];
+        std::snprintf(mac, sizeof(mac), "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4],
+                      m[5]);
+        reply.add("board", owner_.board == settings::Board::kCockpit ? "cockpit" : "tail");
+        reply.add("mac", mac);
+        reply.add("version", esp_app_get_description()->version);
+        reply.add("usb_version", usb::kVersion);
+        reply.add("settings_version", owner_.version);
+    }
+
+    settings::Owner owner_;
+    usb::LineReader reader_;
+};
+
+}  // namespace platform

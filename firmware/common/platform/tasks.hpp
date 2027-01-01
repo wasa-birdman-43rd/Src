@@ -42,9 +42,12 @@ class Task {
     void start(const char* name, TaskFunction_t function, void* argument, int priority) {
         function_ = function;
         argument_ = argument;
-        xTaskCreateStaticPinnedToCore(enter, name, kStackBytes, this, priority, stack_, &control_,
-                                      kSteeringCore);
+        handle_ = xTaskCreateStaticPinnedToCore(enter, name, kStackBytes, this, priority, stack_,
+                                                &control_, kSteeringCore);
     }
+
+    // これまでで最も少なかった、スタックの空き [バイト]
+    std::uint32_t stack_free() const { return uxTaskGetStackHighWaterMark(handle_); }
 
   private:
     static void enter(void* self) {
@@ -54,6 +57,7 @@ class Task {
 
     TaskFunction_t function_;
     void* argument_;
+    TaskHandle_t handle_;
     StaticTask_t control_;
     StackType_t stack_[kStackBytes];
 };
