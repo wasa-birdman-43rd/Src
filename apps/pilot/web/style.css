@@ -171,6 +171,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #desk p { flex: 1 0 100%; }
 :focus-visible { outline: 3px solid #ffb000; outline-offset: 1px; }
 body.only #desk { display: none; }
+body.remote #desk > :is(label, p, a, button) { display: none; } /* 想定フライトのページの枠の中。操作を絞って、画面を広く取る */
 
 /* 設定の窓は画面の半分に収め、残りの半分に画面を縮めて出す。変えた結果が、その場で見えるように。 */
 #settings { position: fixed; inset: auto 0 0; width: 100%; max-width: none; height: 50dvh; max-height: none; margin: 0; padding: 8px 10px; border: 0; border-top: 2px solid #0b0f14; color: #0b0f14; background: #fff; overflow: auto; }

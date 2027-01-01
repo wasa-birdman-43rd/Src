@@ -120,7 +120,7 @@
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, ahead: look.warn === 'early' ? ahead : null, look, u });
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, pins: session.demo.pins, ahead: look.warn === 'early' ? ahead : null, look, u });
     showLean(lean);
   }
 
@@ -145,7 +145,8 @@
 
   function setVenue() {
     const site = sites[$('venue').value];
-    fillSelect($('scene'), scenesOf(site.venue.type));
+    fillSelect($('scene'), [...(site.venue.type === 'lake' ? missions : []), ...scenesOf(site.venue.type)]);
+    $('scene').value = scenesOf(site.venue.type)[0].key;
     session = new Session(site, $('scene').value);
     map.setSite(site, Field);
     text($('provisional'), site.venue.provisional);
@@ -204,13 +205,40 @@
     render();
     speak(session.last.say, ms / 1000);
     // 止まって10秒たったら、場面の最初から繰り返す
-    if (session.demo.done && session.demo.speed < 0.5) ended ??= session.now;
+    if (session.demo.done && session.demo.speed < 0.5) ended ??= ms;
     else ended = null;
-    if (ended !== null && session.now - ended > 10) restart();
+    if (ended !== null && ms - ended > 10000) restart();
+  }
+
+  // 想定フライトのページ（flight.html）の枠の中では、そこから届く時刻に合わせて動く。自分では進めない。
+  const remote = location.hash === '#flight' && parent !== self;
+  function follow(t) {
+    if (t < session.demo.t - 0.05) restart();
+    const d = t - session.demo.t;
+    if (d > 1) for (const k of Object.values(steady)) k.push(null, session.now); // 飛ぶ前の値を、平均に混ぜない
+    if (d > 0.05) session.step(d);
+    render();
+  }
+  function listen() {
+    document.body.classList.add('remote');
+    $('scene').value = 'plan';
+    restart();
+    render();
+    addEventListener('message', ({ source, data }) => {
+      if (source !== parent || !Number.isFinite(data?.flight)) return;
+      follow(data.flight);
+    });
+    addEventListener('resize', render);
+    parent.postMessage('flight-ready', '*');
   }
 
   // 画面の試験と撮影で使う
   self.pilot = {
+    step(seconds) {
+      session.step(seconds);
+      render();
+      return { t: session.demo.t, events: session.demo.events };
+    },
     set(venue, scene, seconds, plan, more) {
       $('venue').value = venue;
       setVenue();
@@ -226,5 +254,6 @@
   buildSettings();
   setVenue();
   setLook(look);
-  requestAnimationFrame(loop);
+  if (remote) listen();
+  else requestAnimationFrame(loop);
 })();

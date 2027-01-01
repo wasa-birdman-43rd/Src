@@ -9,21 +9,20 @@
   const node = typeof module === 'object' && module.exports;
   const Core = node ? require('./core.js') : root.Core;
   const Frame = node ? require('./frame.js') : root.Frame;
-  const Demo = node ? require('./demo.js').Demo : root.Demo;
+  const { makeDemo } = node ? require('./mission.js') : root;
 
   const { num } = Core;
 
   class Session {
     constructor(site, scene) {
       this.site = site;
-      this.demo = new Demo(site, scene);
       this.now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
       this.restart(scene);
     }
 
     restart(scene) {
-      const { demo, site } = this;
-      demo.set(scene);
+      const { site } = this;
+      const demo = (this.demo = makeDemo(site, scene));
       this.store = new Core.Store(site);
       this.trail = new Core.Trail(site.venue.trail);
       this.zone = new Core.Zone(site);

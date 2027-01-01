@@ -151,6 +151,24 @@
       return { ...this.site.proj.toLL(p), acc: 4 };
     }
 
+    // 届かないデータか。想定フライトでは、ボートとの距離で変わる
+    drops(seq) {
+      return this.scene.key === 'weak' && this.t - this.from > 1 && seq % 11 < 5;
+    }
+
+    // 飛び方のほかの値。想定フライトでは、計算した値に替える
+    gauge() {
+      return {
+        alt: Math.max(0.25, this.alt + (this.alt > 0.5 ? (this.lake ? 0.25 : 0.1) * this.wave(5, 2.1) : 0)),
+        rpm: this.speed > 1 ? 92 + 3 * this.wave(4, 1.3) : 0,
+        pitch: (this.alt < 0.1 ? 0 : 2) + 0.8 * this.wave(3.1, 1.2),
+        pull: 15 * this.wave(3.1, 1.2), // エレベーターの入力 [%]
+        trim: 8, // [%]
+        battery: 7.9,
+        temp: 31.5,
+      };
+    }
+
     // いま届くデータ。届かない場面では空になる。
     frames() {
       const k = this.scene.key;
@@ -160,33 +178,34 @@
       const v = this.speed + (moving ? 0.12 * this.wave(1.7, 0.6) : 0);
       const ll = this.site.proj.toLL(this.p);
       const seq = this.seq++;
-      if (k === 'weak' && broken && seq % 11 < 5) return [];
+      if (this.drops(seq)) return [];
+      const g = this.gauge();
       return [
         Frame.encodeFlight({
           seq,
           t: Math.round(this.t * 1000),
           pitot: k === 'pitot' ? null : k === 'clog' ? 7.2 : v,
           wind: v + 0.15,
-          alt: k === 'altout' ? null : Math.max(0.25, this.alt + (this.alt > 0.5 ? (this.lake ? 0.25 : 0.1) * this.wave(5, 2.1) : 0)),
-          rpm: moving ? 92 + 3 * this.wave(4, 1.3) : 0,
+          alt: k === 'altout' ? null : g.alt,
+          rpm: g.rpm,
           heading: this.psi,
           recording: true,
           can: true,
           marks: this.marks,
-          battery: 7.9,
+          battery: g.battery,
         }),
         Frame.encodePosition({ seq, fix: k === 'nopos' && broken ? 0 : 4, age: 0.08, lat: ll.lat, lon: ll.lon, gs: this.gs, track: this.track, acc: 0.6, sats: 24 }),
         Frame.encodeMotion({
           seq,
           t: Math.round(this.t * 1000),
           roll: this.roll(),
-          pitch: (this.alt < 0.1 ? 0 : 2) + 0.8 * this.wave(3.1, 1.2),
+          pitch: g.pitch,
           turn: this.turn,
           climb: this.climb + (moving ? 0.05 * this.wave(5, 2.1) : 0),
           load: 1 + 0.02 * this.wave(0.9, 0.4),
-          temp: 31.5,
+          temp: g.temp,
         }),
-        Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 10, rudder: this.helm, elevatorCmd: 15 * this.wave(3.1, 1.2), elevator: this.lift + 8, // 8 %はトリム
+        Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 10, rudder: this.helm, elevatorCmd: g.pull, elevator: this.lift + g.trim,
           rudderAmp: 0.18 + 0.002 * Math.abs(this.helm), elevatorAmp: 0.16 }),
       ];
     }

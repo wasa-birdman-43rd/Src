@@ -76,8 +76,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、insideは禁止区域の中か、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, pins, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -145,6 +145,20 @@
         g.stroke();
         g.fill();
         if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(this.site.venue.base.name, q[0], q[1] + u * 5, u * 4.6, 'center', w);
+      }
+
+      // 想定フライトの目印。ひし形で示す
+      for (const k of pins || []) {
+        const q = at(k.at);
+        g.fillStyle = c.ink;
+        g.strokeStyle = c.halo;
+        g.lineWidth = u * 0.8;
+        g.beginPath();
+        [[0, -2.6], [2.6, 0], [0, 2.6], [-2.6, 0]].forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](q[0] + x * u, q[1] + y * u));
+        g.closePath();
+        g.stroke();
+        g.fill();
+        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) this.label(k.name, q[0], q[1] - u * 6, u * 4.6, 'center', w);
       }
 
       // 軌跡

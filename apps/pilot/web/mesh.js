@@ -128,6 +128,7 @@
   // 画面で使う予報。取った予報があれば今の時刻で、無ければ見本を偽の飛行の時刻で出す。
   class Forecast {
     open(venue, now) {
+      this.own = null;
       this.venue = venue;
       this.from = now;
       this.saved = null;
@@ -140,12 +141,20 @@
       this.use();
     }
 
+    // 想定フライトが持っている予報。ある間は、それだけを使う。取った予報は消さない
+    stage(own, now) {
+      if (own || this.own) this.from = now;
+      this.own = own || null;
+      this.use();
+    }
+
     use() {
-      const d = this.saved || Sample?.[this.venue.key];
+      const d = this.own || this.saved || Sample?.[this.venue.key];
       this.mesh = d ? new Mesh(d) : null;
     }
 
     time(now) {
+      if (this.own) return this.own.at + (now - this.from);
       return this.saved ? clock() : this.mesh.start + 15 * 3600 + (now - this.from); // 見本は、風が分かりやすい15時から
     }
 
@@ -160,6 +169,7 @@
     label(now) {
       if (!this.grid(now).length) return '予報なし';
       const t = japan(this.time(now));
+      if (this.own) return `想定の予報 ${Math.floor(this.time(now) / 3600)}:${String(Math.floor((this.time(now) / 60) % 60)).padStart(2, '0')}`;
       if (!this.saved) return `見本の予報 ${t.getUTCMonth() + 1}/${t.getUTCDate()} ${t.getUTCHours()}時`;
       const age = Math.floor((clock() - this.saved.got) / 3600);
       return `予報 ${t.getUTCHours()}:${String(t.getUTCMinutes()).padStart(2, '0')}${age ? `（${age}時間前に取得）` : ''}`;

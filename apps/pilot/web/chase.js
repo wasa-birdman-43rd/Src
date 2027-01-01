@@ -57,10 +57,10 @@
     renderList(v, t);
     plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
-    text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit : ''));
+    text($('credit'), Lake.credit + (look.mesh === '1' && !session.demo.mesh ? Forecast.credit : ''));
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, ahead, look, u });
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, pins: session.demo.pins, ahead, look, u });
   }
 
   // ---- 一覧 ----
@@ -127,7 +127,9 @@
     $('data').firstElementChild.append(part);
   }
   // タブレットでは、地図、グラフ、一覧を全部並べる。高さが足りないときは、スマホと同じ切り替えにする。
-  const wide = matchMedia('(min-width: 700px) and (min-height: 900px), (min-width: 900px) and (min-height: 561px) and (orientation: landscape)');
+  // 想定フライトのページの枠は、横の画面に分けた残りなので、少し狭くても並べる
+  const remote = location.hash === '#flight' && parent !== self;
+  const wide = matchMedia(`(min-width: 700px) and (min-height: 900px), (min-width: ${remote ? 800 : 900}px) and (min-height: 561px) and (orientation: landscape)`);
   (wide.onchange = () => document.body.classList.toggle('wide', wide.matches))();
   let listed = -Infinity;
   function renderList(v, t) {
@@ -174,15 +176,19 @@
   function restart() {
     for (const k of Object.values(steady)) k.push(null, session.now);
     session.restart($('scene').value);
+    forecast.stage(session.demo.mesh, session.now);
+    $('fetch').disabled = !!session.demo.mesh; // 想定フライトでは使わない
   }
   function setVenue() {
     const site = sites[$('venue').value];
-    fillSelect($('scene'), scenesOf(site.venue.type));
+    fillSelect($('scene'), [...(site.venue.type === 'lake' ? missions : []), ...scenesOf(site.venue.type)]);
+    $('scene').value = scenesOf(site.venue.type)[0].key;
     session = new Session(site, $('scene').value);
     map.setSite(site, Field);
     text($('provisional'), site.venue.provisional);
     for (const k of Object.values(steady)) k.push(null, session.now); // 前の会場の値と混ぜない
     forecast.open(site.venue, session.now);
+    $('fetch').disabled = false;
   }
   $('venue').onchange = setVenue;
   $('scene').onchange = restart;
@@ -198,13 +204,40 @@
     session.step(Math.min(acc, 0.5) * Number($('rate').value));
     acc = 0;
     render();
-    if (session.demo.done && session.demo.speed < 0.5) ended ??= session.now;
+    if (session.demo.done && session.demo.speed < 0.5) ended ??= ms;
     else ended = null;
-    if (ended !== null && session.now - ended > 10) restart();
+    if (ended !== null && ms - ended > 10000) restart();
+  }
+
+  // 想定フライトのページ（flight.html）の枠の中では、そこから届く時刻に合わせて動く。自分では進めない。
+  function follow(t) {
+    if (t < session.demo.t - 0.05) restart();
+    const d = t - session.demo.t;
+    if (d > 1) for (const k of Object.values(steady)) k.push(null, session.now); // 飛ぶ前の値を、平均に混ぜない
+    if (d > 0.05) session.step(d);
+    render();
+  }
+  function listen() {
+    document.body.classList.add('remote');
+    $('scene').value = 'plan';
+    restart();
+    render();
+    addEventListener('message', ({ source, data }) => {
+      if (source !== parent || !Number.isFinite(data?.flight)) return;
+      if (RANGES.some(([k]) => k === data.range)) setLook({ range: data.range });
+      follow(data.flight);
+    });
+    addEventListener('resize', render);
+    parent.postMessage('flight-ready', '*');
   }
 
   // 画面の試験と撮影で使う
   self.chase = {
+    step(seconds) {
+      session.step(seconds);
+      render();
+      return { t: session.demo.t, events: session.demo.events };
+    },
     set(venue, scene, seconds, more) {
       $('venue').value = venue;
       setVenue();
@@ -219,5 +252,6 @@
   fillSelect($('venue'), Object.values(Venues));
   setVenue();
   setLook({});
-  requestAnimationFrame(loop);
+  if (remote) listen();
+  else requestAnimationFrame(loop);
 })();
