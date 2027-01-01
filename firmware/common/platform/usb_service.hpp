@@ -64,11 +64,23 @@ class UsbService {
         char mac[13];
         std::snprintf(mac, sizeof(mac), "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4],
                       m[5]);
-        reply.add("board", owner_.board == settings::Board::kCockpit ? "cockpit" : "tail");
+        reply.add("board", board_name(owner_.board));
         reply.add("mac", mac);
         reply.add("version", esp_app_get_description()->version);
         reply.add("usb_version", usb::kVersion);
         reply.add("settings_version", owner_.version);
+    }
+
+    static const char* board_name(settings::Board board) {
+        switch (board) {
+            case settings::Board::kCockpit:
+                return "cockpit";
+            case settings::Board::kTail:
+                return "tail";
+            case settings::Board::kMeasurement:
+                return "measurement";
+        }
+        return "unknown";
     }
 
     settings::Owner owner_;

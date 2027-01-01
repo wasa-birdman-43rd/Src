@@ -18,7 +18,7 @@ namespace settings {
 
 inline constexpr int kSlotCount = 2;
 
-enum class Board : std::uint32_t { kCockpit = 1, kTail = 2 };
+enum class Board : std::uint32_t { kCockpit = 1, kTail = 2, kMeasurement = 3 };
 
 // 設定の持ち主。1つでも違えば、その設定を使わない。
 struct Owner {

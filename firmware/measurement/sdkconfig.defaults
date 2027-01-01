@@ -1,0 +1,21 @@
+# 変更したら、生成済みの sdkconfig.measurement を消してからビルドする（残っていると古い値が優先される）。
+
+# N16R8
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../common/partitions.csv"
+
+# UART0は高度計の受信に使うので、ログはUSBへ出す
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# パニック時にフラッシュへ書かず、再起動を遅らせない
+CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
+
+# GPIO15・16が外部32 kHz水晶の端子と兼用のため
+CONFIG_RTC_CLK_SRC_INT_RC=y
+
+# 1 tick＝1 ms。計測の周期（10 ms）を数えるため
+CONFIG_FREERTOS_HZ=1000
+
+# 内蔵のタスクWDTは、計測のタスクだけを見張る設定で、アプリから始める
+CONFIG_ESP_TASK_WDT_INIT=n
