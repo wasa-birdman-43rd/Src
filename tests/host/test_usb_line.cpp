@@ -79,7 +79,8 @@ void test_rejected() {
     check(rejected, "1ビットの誤りと、途中で切れた行を捨てる");
 
     bool malformed = true;
-    for (const char* body : {"", "1", "hello", "-1 hello", "4294967296 hello", " 1 hello"}) {
+    for (const char* body :
+         {"", "1", "hello", "-1 hello", "4294967296 hello", " 1 hello", "1xhello"}) {
         malformed &= receive(reader, with_crc(body)).empty();
     }
     check(malformed, "番号かコマンドが無い行を捨てる");

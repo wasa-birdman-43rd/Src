@@ -86,6 +86,8 @@ void test_command_shape() {
               expected_rtn(bent, 27000) == 5000 && expected_rtn(bent, 38500) == 4500 &&
               expected_rtn(bent, 65535) == 4000,
           "RTNの基準値を、校正の3点の間で補間する");
+    check(stick_deflection(bent, 16000) == -0.5f && stick_deflection(bent, 38500) == 0.5f,
+          "中立が真ん中から外れていても、両側を別々の幅で割る");
     s.deadband = 0;
     s.softness = 5000;
     s.gain = 10000;
@@ -107,11 +109,16 @@ void test_settings() {
               rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper - 14000; }) &&
               rejects([](AxisSettings& s) { s.center.wiper = s.high.wiper; }) &&
               rejects([](AxisSettings& s) { s.high.wiper = s.center.wiper + 13000; }) &&
-              rejects([](AxisSettings& s) {
+              rejects([](AxisSettings& s) { s.center.rtn = 1000; }) && rejects([](AxisSettings& s) {
                   s.low.wiper = s.center.wiper - 13000;
+                  s.high.wiper = s.center.wiper + 14000;
+              }) &&
+              rejects([](AxisSettings& s) {
+                  s.low.wiper = s.center.wiper - 14000;
                   s.high.wiper = s.center.wiper + 13000;
               }) &&
               rejects([](AxisSettings& s) { s.direction = 0; }) &&
+              rejects([](AxisSettings& s) { s.direction = 2; }) &&
               rejects([](AxisSettings& s) { s.smoothing_ms = 501; }) &&
               rejects([](AxisSettings& s) { s.deadband = 1001; }) &&
               rejects([](AxisSettings& s) { s.gain = 2999; }) &&
@@ -193,7 +200,16 @@ void test_start() {
         brief.stick[kRudder].position = 0.5 + 0.1 * std::max(0.0, 1 - std::abs(t - 20) / 20);
     };
     brief.run(3000);
-    check(brief.steering.phase(kRudder) == AxisPhase::kWaiting, "中立が途切れたら、数え直す");
+    Cockpit spike;  // 300 msごとに、1回だけ中立から少し外れる。フィルタの後には出ない
+    for (Joystick& stick : spike.stick) stick.position = 0.525;
+    spike.disturb = [&](AdcCycle& cycle) {
+        if (spike.now / 1000 % 300 == 0) cycle.code[kRudderWiper] = calibrate(0.56).wiper;
+    };
+    spike.run(3000);
+    check(brief.steering.phase(kRudder) == AxisPhase::kWaiting &&
+              spike.steering.phase(kRudder) == AxisPhase::kWaiting &&
+              spike.steering.phase(kElevator) == AxisPhase::kActive,
+          "中立が途切れたら、数え直す");
 
     Cockpit glitch;  // 中立にある間に、1回だけ異常値が入る
     glitch.run(400);
@@ -204,7 +220,9 @@ void test_start() {
     const bool again = glitch.steering.phase(kRudder) == AxisPhase::kWaiting &&
                        glitch.steering.phase(kElevator) == AxisPhase::kActive;
     glitch.run(60);
-    check(again && glitch.is(AxisPhase::kActive), "中立の途中で異常があれば、数え直す");
+    check(again && glitch.is(AxisPhase::kActive) &&
+              glitch.input.axis[kRudder].fault == InputFault::kNone,
+          "中立の途中で異常があれば、数え直す");
 
     Cockpit warm(make_settings(), true);
     for (Joystick& stick : warm.stick) stick.position = 0.9;
@@ -402,6 +420,9 @@ void test_single_glitch() {
         }
     }
     check(seen, "1回の異常値を見つけて、保持する");
+    NoiseFilter filter;
+    filter.reset(100);
+    check(filter.update(5000) == 100, "フィルタは、1回だけの外れた値を通さない");
     check(survived && steady, "操作中の1回の異常値では、0にせず元へ戻る");
 }
 
@@ -590,8 +611,14 @@ void test_adc_faults() {
                   if (t == 5) cycle.bad_frames = 0b111;
                   if (t == 45 || t == 85) cycle.bad_frames = 0b1;
               },
-              120) == 'F',
-          "候補の間は、フレーム1つの異常も新しい異常とみなす");
+              120) == 'F' &&
+              phase_after(
+                  [](AdcCycle& cycle, int t) {
+                      if (t == 5 || t == 105) cycle.bad_frames = 0b111;
+                      if (t == 145 || t == 185) cycle.bad_frames = 0b1;
+                  },
+                  220) == 'F',
+          "候補の間は、2回目の候補でも、フレーム1つの異常を新しい異常とみなす");
 
     const auto set = [](int index, int code) {
         return [=](AdcCycle& cycle, int t) {
@@ -629,13 +656,21 @@ void test_adc_faults() {
 
     Settings recorded = make_settings();
     recorded.self_test_a = static_cast<std::uint16_t>(a + 300);
-    recorded.self_test_b = static_cast<std::uint16_t>(b);
+    recorded.self_test_b = static_cast<std::uint16_t>(b - 300);
     Cockpit narrow(recorded);
+    narrow.disturb = [&](AdcCycle& cycle) { cycle.code[kSelfTestA] += 300; };
     narrow.run(600);
     const bool rejected = narrow.is(AxisPhase::kFault);
-    narrow.disturb = [&](AdcCycle& cycle) { cycle.code[kSelfTestA] += 300; };
+    narrow.disturb = [&](AdcCycle& cycle) {
+        cycle.code[kSelfTestA] += 300;
+        cycle.code[kSelfTestB] -= 300;
+    };
     narrow.run(1000);
     check(rejected && narrow.is(AxisPhase::kActive), "自己診断を記録した後は、記録値と比べる");
+    recorded.self_test_a = recorded.self_test_b = 30000;
+    Cockpit strange(recorded);
+    strange.run(600);
+    check(strange.is(AxisPhase::kActive), "設計値から大きく外れた記録は使わない");
 }
 
 void test_stall() {
@@ -645,9 +680,11 @@ void test_stall() {
     cockpit.run(1000);
     const int before = cockpit.command.stick[kRudder];
     cockpit.adc_running = false;
-    cockpit.run(90);
-    check(cockpit.is(AxisPhase::kHolding) && near(cockpit.command.stick[kRudder], before),
-          "取込みが止まったら、両軸を保持する");
+    cockpit.run(10);
+    const bool quick = cockpit.is(AxisPhase::kHolding);
+    cockpit.run(80);
+    check(quick && cockpit.is(AxisPhase::kHolding) && near(cockpit.command.stick[kRudder], before),
+          "取込みが10 ms止まったら、両軸を保持する");
     cockpit.run(30);
     check(cockpit.is(AxisPhase::kFault) && cockpit.command.stick[kRudder] == 0 &&
               !cockpit.command.valid[kElevator],
@@ -719,7 +756,7 @@ void test_sender() {
 
     StickSender sender;
     core::Sealed<StickCommand> box{};
-    for (TimeUs now = 0; now < 200'000; now += 20'000) sender.step(box, now);
+    for (TimeUs now = 0; now < 200'000; now += 20'000) (void)sender.step(box, now);
     check(!sender.restart_required() && sender.corrupted_count() == 0,
           "最初の指令が無い間は、壊れたとみなさない");
     TimeUs now = 1'000'000;

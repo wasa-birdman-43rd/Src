@@ -56,6 +56,10 @@ void test_press() {
         panel.up = i % 2 == 0;
         panel.run(5);
     }
+    panel.up = true;
+    panel.run(15);
+    panel.up = false;  // 押したと認めた直後に跳ねる
+    panel.run(5);
     panel.press(panel.up, 100);
     panel.up = true;
     panel.run(5);
@@ -82,6 +86,20 @@ void test_long_press() {
     Panel invalid({0, 60000});
     invalid.press(invalid.up, 100);
     check(custom.value == 500 && invalid.value == 150, "設定の量を使い、範囲外なら既定の量を使う");
+    bool rejected = is_valid(TrimSettings{50, 500}) && is_valid(TrimSettings{500, 5000});
+    for (const TrimSettings& s : {TrimSettings{49, 2500}, TrimSettings{501, 2500},
+                                  TrimSettings{150, 499}, TrimSettings{150, 5001}}) {
+        rejected &= !is_valid(s);
+    }
+    check(rejected, "範囲外の設定を断る");
+
+    Panel late;
+    late.up = true;
+    late.run(600);
+    const int before = *late.value;
+    late.now += 1'000'000;  // トリム入力タスクが止まっていた
+    late.run(5);
+    check(*late.value - before <= 50, "周期が遅れても、まとめて動かさない");
 }
 
 // 線の短絡で押しっぱなしになっても、操縦桿で打ち消せる量しか動かない。

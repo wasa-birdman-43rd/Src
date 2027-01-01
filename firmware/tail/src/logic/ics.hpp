@@ -14,7 +14,7 @@
 namespace tail::ics {
 
 // 7ビットずつに分けた位置をつなぐ。範囲外なら、nulloptを返す（p.14）。
-inline std::optional<int> join_position(std::uint8_t high, std::uint8_t low) {
+[[nodiscard]] inline std::optional<int> join_position(std::uint8_t high, std::uint8_t low) {
     const int position = high << 7 | low;
     if (high > 0x7F || low > 0x7F || position < kIcsMin || position > kIcsMax) return std::nullopt;
     return position;

@@ -68,7 +68,7 @@ struct Request {
     }
 
     // 整数でなければ、nulloptを返す。
-    std::optional<int> number_of(std::string_view key) const {
+    [[nodiscard]] std::optional<int> number_of(std::string_view key) const {
         const std::string_view value = text(key);
         int result = 0;
         const auto read = std::from_chars(value.data(), value.data() + value.size(), result);

@@ -10,7 +10,7 @@ from pathlib import Path
 
 PINS = Path(__file__).resolve().parents[1] / "firmware" / "common" / "board" / "pins.hpp"
 
-# 仕様書の「信号名」欄（旧版は「機能」欄）の名前と、pins.hppの定数名の対応。
+# 仕様書の「信号名」欄の名前と、pins.hppの定数名の対応。
 NAMES = {
     "BOOT": "kBoot",
     "CAN_TX": "kCanTx",
@@ -88,17 +88,14 @@ def split_row(line):
 
 
 def gpio_rows(lines):
-    """「GPIO」と「信号名」（旧版は「機能」）の列を持つ最初の表から、(GPIO, 信号名) を順に返す。"""
+    """最初の2列が「GPIO」と「信号名」の表から、(GPIO, 信号名) を順に返す。"""
     for i, line in enumerate(lines):
-        header = split_row(line) if line.startswith("|") else []
-        name = next((column for column in ("信号名", "機能") if column in header), None)
-        if name is None or header[0] != "GPIO":
+        if split_row(line)[:2] != ["GPIO", "信号名"]:
             continue
         for row in lines[i + 2 :]:
             if not row.startswith("|"):
                 return
-            cells = split_row(row)
-            yield cells[0], cells[header.index(name)]
+            yield split_row(row)[:2]
         return
 
 

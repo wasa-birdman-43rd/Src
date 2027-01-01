@@ -53,7 +53,6 @@ struct Aircraft {
 
     void start_cockpit() {
         cockpit = std::make_unique<rig::Cockpit>(rig::make_settings(), cockpit_warm, now);
-        cockpit->now = now;
         for (int i = 0; i < kAxisCount; ++i) cockpit->stick[i] = Joystick(position[i]);
         cockpit->each_send = [this](const std::optional<cockpit::StickFrame>& f) {
             if (f) {
@@ -69,7 +68,6 @@ struct Aircraft {
                 });
             }
         };
-        trim = {};
         trim.begin(cockpit::kDefaultTrim, now);
         trim_value.reset();
     }
