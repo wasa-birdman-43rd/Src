@@ -11,6 +11,8 @@
   const Frame = node ? require('./frame.js') : root.Frame;
   const Demo = node ? require('./demo.js').Demo : root.Demo;
 
+  const { num } = Core;
+
   class Session {
     constructor(site, scene) {
       this.site = site;
@@ -27,10 +29,15 @@
       this.zone = new Core.Zone(site);
       this.facing = new Core.Facing();
       this.wind = new Core.Wind();
+      this.lean = new Core.Lean();
       this.reception = new Core.Reception();
+      this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'windSpeed']);
+      this.flown = 0; // 飛んだ距離 [m]。途切れた間は数えない
+      this.home = site.venue.base ? site.proj.toXY(site.venue.base) : null;
       this.seen = null; // 最後に取れた位置と向き
       // 場面が始まる前に飛んだ分の軌跡
       this.now += 10;
+      this.start = this.now; // 受け始めた時刻
       this.rest = 0; // まだ進めていない時間 [s]
       for (const b of demo.before) this.trail.push(b.p, this.now - demo.t + b.t);
       this.step(0.1);
@@ -55,7 +62,11 @@
         const dir = this.facing.read(v) ?? null;
         if (v.pos) this.seen = { pos: v.pos, dir: dir ?? this.seen?.dir ?? 0 };
         this.wind.push(v);
-        this.last = { v, at: this.zone.update(v), dir, wind: this.wind.read(now), reception: this.reception.read(now) };
+        if (v.pos && num(v.gs) && v.gs > 1) this.flown += v.gs * d;
+        const at = this.zone.update(v);
+        const wind = this.wind.read(now);
+        this.log.push(now, { ...v, windSpeed: wind?.speed });
+        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), reception: this.reception.read(now) };
       }
       return this.last;
     }

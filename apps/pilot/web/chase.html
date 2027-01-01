@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="chase">
 <main id="stage" data-layout="chase" data-color="light" aria-label="追走用の画面">
   <section id="map">
     <canvas id="canvas"></canvas>
@@ -25,18 +25,22 @@
     <div class="tile" id="gap"><p><span>距離</span><em>m</em></p><b></b></div>
   </section>
   <section id="strip">
+    <div id="lean"></div>
     <div id="rec"></div>
-    <div id="battery"></div>
     <div id="link"></div>
   </section>
+  <section id="graphs" aria-label="グラフ"><canvas id="plot"></canvas></section>
+  <section id="data" aria-label="データの一覧"><div></div></section>
 </main>
 
 <form id="desk" aria-label="地図と偽データの操作">
+  <div id="views" role="group" aria-label="出すもの"></div>
   <div id="plans" role="group" aria-label="地図の範囲"></div>
   <label>会場<select id="venue"></select></label>
   <label class="wide">場面<select id="scene"></select></label>
   <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
   <button id="up" type="button"></button>
+  <button id="span" type="button"></button>
   <button id="mesh" type="button"></button>
   <button id="fetch" type="button">予報を取る</button>
   <a href="index.html">パイロット用</a>
@@ -54,6 +58,7 @@
 <script src="demo.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>
+<script src="plot.js"></script>
 <script src="chase.js"></script>
 </body>
 </html>

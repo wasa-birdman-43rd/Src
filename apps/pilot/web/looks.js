@@ -9,10 +9,11 @@
     { key: 'alt', name: '高度', list: [['1', '出す'], ['0', '消す']] },
     { key: 'rpm', name: '回転数', list: [['1', '出す'], ['0', '消す']] },
     { key: 'wind', name: '風', list: [['1', '出す'], ['0', '消す']] },
-    { key: 'warn', name: '区域の知らせ', list: [['in', '中だけ'], ['near', '近くでも']] },
+    { key: 'lean', name: '傾きのバー', list: [['1', '出す'], ['0', '消す']] },
+    { key: 'warn', name: '区域の知らせ', list: [['early', '入る前から'], ['inside', '中だけ']] },
     { key: 'voice', name: '区域の声', list: [['0', '切'], ['1', '入']] },
   ];
-  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '1', warn: 'in', voice: '0' };
+  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '1', lean: '1', warn: 'early', voice: '0' };
   const APART = ['warn', 'voice']; // 見た目の案に含めない設定
   const PLANS = [
     { key: '1', name: '地図', about: '地図を大きくし、進む向きを上にする', set: {} },

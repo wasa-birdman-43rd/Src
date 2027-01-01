@@ -2,8 +2,8 @@
 (function (root) {
   const RAD = Math.PI / 180;
   const COLORS = {
-    light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', mesh: '#7a1f8a', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
-    dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', mesh: '#e3a6f0', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
+    light: { water: '#cfe2ee', land: '#d8cfb6', shore: '#6d6651', grass: '#cfd6b4', strip: '#bdc79c', road: '#f4f1e6', asphalt: '#5b6168', line: '#ffffff', zone: '#7f8c97', fill: '#dfe4e8', trail: '#0a3fa8', mesh: '#7a1f8a', ahead: '#c44a00', aheadFill: '#ffe0c2', old: '#7d9bd0', case: '#ffffff', ink: '#0b0f14', halo: '#ffffff', alert: '#c40018', alertFill: '#f6ccd0' },
+    dark: { water: '#10202c', land: '#3a352a', shore: '#a59c80', grass: '#262c1d', strip: '#313a24', road: '#4a4a42', asphalt: '#767d85', line: '#e8ecef', zone: '#8796a3', fill: '#22303b', trail: '#5cc8ff', mesh: '#e3a6f0', ahead: '#ff9a3c', aheadFill: '#55300f', old: '#3d7390', case: '#06090c', ink: '#ffffff', halo: '#06090c', alert: '#ff5a66', alertFill: '#5a1018' },
   };
 
   class MapView {
@@ -49,8 +49,8 @@
         g.lineWidth = size * 0.22;
         g.beginPath();
         for (const d of [-size, 0, size]) {
-          g.moveTo(d, size);
-          g.lineTo(d + size, 0);
+          g.moveTo(d - size, size * 2); // 模様の外まで引く。端で止めると、継ぎ目で線が欠ける
+          g.lineTo(d + size * 2, -size);
         }
         g.stroke();
         this.hatchKey = key;
@@ -76,8 +76,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、insideは禁止区域の中か、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、insideは禁止区域の中か、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -119,7 +119,7 @@
 
       screen();
       g.lineJoin = g.lineCap = 'round';
-      if (this.site.shore) this.drawLake(world, screen, inside, s, w, h);
+      if (this.site.shore) this.drawLake(world, screen, inside, ahead && at(ahead.at), s, w, h);
       else this.drawField(world, screen, s, w, h);
 
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
@@ -151,6 +151,7 @@
       const own = pos && at(pos);
       this.drawTrail(parts, at, own, all ? -Infinity : now - 120, all ? 1.6 : 2.4); // 全体では、全部を同じ濃さで出す
 
+      if (own && ahead && Core.dist(own, at(ahead.at)) > u * 9) this.drawAhead(own, at(ahead.at)); // 短いと、自機に隠れる
       if (own) this.me(own[0], own[1], ((dir ?? 0) - turn) * RAD, u * (all ? 4.4 : 5.5), dir !== null);
       else {
         // 位置がないときは、自機を消して地図を薄くする。最後の位置を、今の位置のように見せない。
@@ -200,6 +201,29 @@
       };
       line(old, this.c.old, wide * 0.6);
       line(fresh, this.c.trail, wide);
+    }
+
+    // このまま進むと区域に入る場所まで、点線と×で示す
+    drawAhead(a, b) {
+      const g = this.g;
+      const u = this.u;
+      const k = u * 2.4;
+      for (const [color, size] of [[this.c.halo, 3.2], [this.c.ahead, 1.8]]) {
+        g.strokeStyle = color;
+        g.lineWidth = u * size;
+        g.setLineDash([u * 3, u * 3.4]);
+        g.beginPath();
+        g.moveTo(...a);
+        g.lineTo(...b);
+        g.stroke();
+        g.setLineDash([]);
+        g.beginPath();
+        g.moveTo(b[0] - k, b[1] - k);
+        g.lineTo(b[0] + k, b[1] + k);
+        g.moveTo(b[0] + k, b[1] - k);
+        g.lineTo(b[0] - k, b[1] + k);
+        g.stroke();
+      }
     }
 
     drawChaser(x, y) {
@@ -338,7 +362,8 @@
       this.label(len >= 1000 ? `${len / 1000} km` : `${len} m`, x, y + u * 4, u * 4.6, 'left');
     }
 
-    drawLake(world, screen, inside, s, w, h) {
+    // spotは、向かっているときに区域へ入る、画面の上の場所
+    drawLake(world, screen, inside, spot, s, w, h) {
       const g = this.g;
       const c = this.c;
       const u = this.u;
@@ -347,37 +372,60 @@
       world();
       g.fillStyle = c.water;
       g.fill(this.lake, 'evenodd');
-      // 禁止区域：湖岸から決めた距離の帯。ふだんは灰色で、中にいるときだけ赤くする。
-      const m = this.site.venue.zone.shore;
-      g.save();
-      g.clip(this.lake, 'evenodd');
-      g.clip(this.open, 'evenodd');
-      g.strokeStyle = inside ? c.alert : c.zone;
-      g.lineWidth = 2 * m + (u * 1.6) / s;
-      g.stroke(this.lake);
-      g.strokeStyle = inside ? c.alertFill : c.fill;
-      g.lineWidth = 2 * m;
-      g.stroke(this.lake);
-      const p = this.hatch(inside ? c.alert : c.zone, Math.max(6, Math.round(u * 4)));
-      p.setTransform(g.getTransform().inverse());
-      g.strokeStyle = p;
-      g.stroke(this.lake);
-      g.restore();
-      g.save();
-      g.clip(this.lake, 'evenodd');
-      for (const color of [inside ? c.alertFill : c.fill, p]) {
-        g.fillStyle = color;
-        g.fill(this.areas);
+      this.drawZone(inside ? 'alert' : 'zone', s);
+      if (spot) {
+        // 入る場所のまわりの区域だけを橙にする。どこに入るのかが分かるように。
+        g.save();
+        screen();
+        g.beginPath();
+        g.arc(...spot, Math.max(u * 12, 500 * s), 0, 7);
+        g.clip();
+        world();
+        this.drawZone('ahead', s);
+        g.restore();
       }
-      g.strokeStyle = inside ? c.alert : c.zone;
-      g.lineWidth = (u * 0.8) / s;
-      g.stroke(this.areas);
-      g.restore();
       world();
       g.strokeStyle = c.shore;
       g.lineWidth = (u * 0.6) / s;
       g.stroke(this.lake);
       screen();
+    }
+
+    // 禁止区域：湖岸から決めた距離の帯と、多角形。toneは色で、ふだんは灰色（zone）にする。
+    drawZone(tone, s) {
+      const g = this.g;
+      const c = this.c;
+      const u = this.u;
+      const m = this.site.venue.zone.shore;
+      g.save();
+      g.clip(this.lake, 'evenodd');
+      g.clip(this.open, 'evenodd');
+      g.strokeStyle = c[tone];
+      g.lineWidth = 2 * m + (u * 1.6) / s;
+      g.stroke(this.lake);
+      g.strokeStyle = tone === 'zone' ? c.fill : c[`${tone}Fill`];
+      g.lineWidth = 2 * m;
+      g.stroke(this.lake);
+      // 斜線は地図に貼り付ける。画面に貼ると、向きが変わるたびに区域の中を流れて見える。
+      // 間隔も、切りのよい長さ [m] の段階だけで変える。縮尺に合わせて少しずつ変えると、地図を広げる間に流れて見える。
+      const size = Math.max(6, Math.round(u * 4));
+      const p = this.hatch(c[tone], size);
+      const ten = 10 ** Math.floor(Math.log10(size / s));
+      const k = ([1, 2, 5, 10].find((x) => x * ten >= (size / s) * 0.75) * ten) / size;
+      p.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]));
+      g.strokeStyle = p;
+      g.stroke(this.lake);
+      g.restore();
+      g.save();
+      g.clip(this.lake, 'evenodd');
+      for (const color of [tone === 'zone' ? c.fill : c[`${tone}Fill`], p]) {
+        g.fillStyle = color;
+        g.fill(this.areas);
+      }
+      g.strokeStyle = c[tone];
+      g.lineWidth = (u * 0.8) / s;
+      g.stroke(this.areas);
+      g.restore();
     }
 
     drawField(world, screen, s, w, h) {

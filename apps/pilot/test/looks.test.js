@@ -20,7 +20,7 @@ test('設定：1つ変えると案から外れ、残した設定はそのまま�
   const s = { ...Looks.planOf('2'), color: 'dark' };
   assert.equal(Looks.planFor(s), null);
   assert.deepEqual(Looks.clean(JSON.parse(JSON.stringify(s))), s);
-  assert.equal(Looks.planFor({ ...Looks.planOf('2'), voice: '1', warn: 'near' }), '2', '声と、知らせる範囲は、見た目の案に含めない');
+  assert.equal(Looks.planFor({ ...Looks.planOf('2'), voice: '1', warn: 'inside' }), '2', '声と、知らせる範囲は、見た目の案に含めない');
 });
 
 test('設定：声の設定も残る。「全体」では北が上で、案4と同じ見え方になる', () => {

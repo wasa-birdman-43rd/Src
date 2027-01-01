@@ -34,6 +34,7 @@
       { key: 'weak', name: '受信が悪い', at: 'cruise' },
       { key: 'pitot', name: 'ピトー管の故障', at: 'cruise' },
       { key: 'clog', name: 'ピトー管の詰まり', at: 'cruise' },
+      { key: 'lean', name: '右へ傾いた', at: 'cruise' },
       { key: 'altout', name: '高度計の途切れ', at: 'cruise' },
     ],
   };
@@ -50,7 +51,7 @@
       const list = scenesOf(this.site.venue.type);
       this.scene = list.find((s) => s.key === key) || list[0];
       const toXY = this.site.proj.toXY;
-      Object.assign(this, { t: 0, seq: 0, turn: 0, marks: 0, leg: 0, done: false, before: [], aim: null, enter: null, from: 0 });
+      Object.assign(this, { t: 0, seq: 0, turn: 0, marks: 0, leg: 0, done: false, before: [], helm: 0, climb: 0, aim: null, enter: null, from: 0 });
       if (this.lake) {
         Object.assign(this, { route: ROUTE.map(toXY), p: toXY(this.site.venue.base), speed: 4, alt: 9, wind: [1.6, -1.1] });
         this.psi = Core.bearing(this.p, this.route[0]);
@@ -76,11 +77,11 @@
           const d = shore.signed(Core.move(this.p, a, 1500));
           if (d < best) [best, this.aim] = [d, a];
         }
-        while (shore.signed(this.p) > edge + 60) {
+        while (shore.signed(this.p) > edge + 260) {
           this.step(0.5);
           this.before.push({ p: this.p, t: this.t });
         }
-        this.enter = this.t;
+        this.enter = this.t + 200 / 7.5; // 区域の手前60 mに着くころ
         this.back = Core.norm360(this.aim + 170);
       } else this.aim = this.scene.key === 'side' ? this.psi + 14 : null;
     }
@@ -97,7 +98,9 @@
       if (!this.lake && this.speed < 6.6 && this.alt < 0.2) want = { ...want, speed: 7.6, alt: 0 };
       if (this.done) want = { speed: this.alt > 0.3 ? 6.5 : 0, alt: 0, tv: 4, ta: 2 };
       this.speed += (want.speed - this.speed) * Math.min(1, dt / want.tv);
+      const was = this.alt;
       this.alt += (want.alt - this.alt) * Math.min(1, dt / want.ta);
+      this.climb = (this.alt - was) / dt;
 
       // 区域に入る場面では、しばらく中を飛んでから引き返す。横へずれる場面では、元へ戻る。
       const shown = this.t - this.from;
@@ -116,6 +119,8 @@
       const rate = Math.max(-5, Math.min(5, err * 0.4));
       this.turn += (rate - this.turn) * Math.min(1, dt / 1.2);
       this.psi = Core.norm360(this.psi + this.turn * dt);
+      this.rate = rate;
+      this.helm += (rate * 2 - this.helm) * Math.min(1, dt / 0.3); // 舵は、指令に少し遅れて動く
 
       const ground = this.alt < 0.1; // 地面を走っている間は、風で流されない
       const vx = this.speed * Math.sin(this.psi * RAD) + (ground ? 0 : this.wind[0]);
@@ -123,6 +128,13 @@
       this.p = [this.p[0] + vx * dt, this.p[1] + vy * dt];
       this.gs = Math.hypot(vx, vy);
       if (this.gs > 0.01) this.track = Core.norm360(Math.atan2(vx, vy) / RAD);
+    }
+
+    // 左右の傾き。つり合って曲がるときの角度に、ゆれを足す。
+    roll() {
+      const lean = this.scene.key === 'lean' ? 8 * Math.min(1, Math.max(0, this.t - this.from) / 4) : 0;
+      const ground = this.alt < 0.1;
+      return (Math.atan((this.speed * this.turn * RAD) / 9.8) / RAD) * 1.5 + lean + (ground ? 0.2 : 1) * this.wave(2.3, 0.9);
     }
 
     mark() {
@@ -163,6 +175,17 @@
           battery: 7.9,
         }),
         Frame.encodePosition({ seq, fix: k === 'nopos' && broken ? 0 : 4, age: 0.08, lat: ll.lat, lon: ll.lon, gs: this.gs, track: this.track, acc: 0.6, sats: 24 }),
+        Frame.encodeMotion({
+          seq,
+          t: Math.round(this.t * 1000),
+          roll: this.roll(),
+          pitch: (this.alt < 0.1 ? 0 : 2) + 0.8 * this.wave(3.1, 1.2),
+          turn: this.turn,
+          climb: this.climb + (moving ? 0.05 * this.wave(5, 2.1) : 0),
+          load: 1 + 0.02 * this.wave(0.9, 0.4),
+          temp: 31.5,
+        }),
+        Frame.encodeControl({ seq, t: Math.round(this.t * 1000), rudderCmd: (this.rate || 0) * 2, rudder: this.helm, elevatorCmd: 1.5 * this.wave(3.1, 1.2), elevator: 1.5 * this.wave(3.1, 1.2) - 0.1, rudderAmp: 0.18 + 0.01 * Math.abs(this.helm), elevatorAmp: 0.16 }),
       ];
     }
   }

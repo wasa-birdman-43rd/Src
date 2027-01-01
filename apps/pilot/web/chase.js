@@ -5,7 +5,8 @@
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
-  const look = { range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
+  const plot = new PlotView($('plot'));
+  const look = { view: 'map', span: 120, range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
   let session;
   const forecast = new Forecast();
   let from = null;
@@ -16,9 +17,9 @@
   const num = (id, s) => text($(id).querySelector('b'), s);
 
   function render() {
-    const { v, at, dir, wind, reception } = session.last;
+    const { v, at, ahead, dir, wind, reception } = session.last;
     const t = v.now;
-    const say = Core.notice(v, at, true); // 追走用では、近づいたときも必ず知らせる
+    const say = Core.notice(v, at, true, ahead); // 追走用では、入る前からも必ず知らせる
     $('stage').dataset.notice = say ? say.tone : '';
     text($('notice'), say ? say.word : '');
 
@@ -38,9 +39,9 @@
     text($('wind').querySelector('i'), wind && !w ? '弱い' : w && w.side ? `${w.side}から` : '');
     text($('wind').querySelector('b span'), !wind ? '—' : w ? String(Math.round(wind.speed)) : '');
 
-    const ahead = look.mesh === '1' && v.pos && forecast.at(t, session.site.proj.toLL(v.pos));
-    const a = ahead && Core.windFrom(ahead, v.heading);
-    text($('wind').querySelector('small'), !ahead ? '' : `予報 ${Math.round(ahead.speed) ? `${a.side || a.point} ${Math.round(ahead.speed)}` : '0'}`);
+    const guess = look.mesh === '1' && v.pos && forecast.at(t, session.site.proj.toLL(v.pos));
+    const a = guess && Core.windFrom(guess, v.heading);
+    text($('wind').querySelector('small'), !guess ? '' : `予報 ${Math.round(guess.speed) ? `${a.side || a.point} ${Math.round(guess.speed)}` : '0'}`);
 
     const gap = Core.gap(v.pos, session.chaser, t);
     num('gap', gap === null ? '—' : gap > 990 ? '遠い' : String(gap));
@@ -49,30 +50,116 @@
     const rec = $('rec');
     text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !v.recording);
-    text($('battery'), `電池 ${v.battery === null ? '—' : v.battery.toFixed(1)} V`);
+    text($('lean'), `傾き ${sided(v.roll, '右', '左', 0)}°`);
+    renderList(v, t);
+    plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
     text($('credit'), Lake.credit + (look.mesh === '1' ? Forecast.credit : ''));
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, look, u });
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.parts, inside: at === 'inside', wind, mesh: look.mesh === '1' ? forecast.grid(t) : null, chaser: session.chaser.pos, ahead, look, u });
+  }
+
+  // ---- 一覧 ----
+  const fix = (x, n) => (Core.num(x) ? x.toFixed(n) : '—');
+  // 正と負を言葉にする。符号の向きを覚えていなくても読めるように。
+  const sided = (x, plus, minus, n) => {
+    const s = fix(Core.num(x) ? Math.abs(x) : x, n);
+    return s === '—' || Number(s) === 0 ? s : `${x > 0 ? plus : minus} ${s}`;
+  };
+  const pair = (a, b) => `${fix(a, 1)} ／ ${fix(b, 1)}`;
+  const meters = (d) => (!Core.num(d) ? '—' : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`);
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const LIST = [
+    ['飛び方', [
+      ['対気速度（ピトー管）', (v) => `${fix(v.pitot, 1)} m/s`],
+      ['対気速度（風車）', (v) => `${fix(v.wind, 1)} m/s`],
+      ['対地速度', (v) => `${fix(v.gs, 1)} m/s`],
+      ['高度', (v) => `${fix(v.alt, 1)} m`],
+      ['昇降', (v) => `${sided(v.climb, '上へ', '下へ', 1)} m/s`],
+      ['回転数', (v) => `${fix(v.rpm, 0)} rpm`],
+    ]],
+    ['姿勢と向き', [
+      ['左右の傾き', (v) => `${sided(v.roll, '右へ', '左へ', 1)}°`],
+      ['前後の傾き', (v) => `${sided(v.pitch, '上へ', '下へ', 1)}°`],
+      ['曲がる速さ', (v) => `${sided(v.turn, '右へ', '左へ', 1)}°/s`],
+      ['上下の加速度', (v) => `${fix(v.load, 2)} G`],
+      ['機首の方位', (v) => `${fix(v.heading, 0)}°`],
+      ['進路', (v) => `${fix(v.track, 0)}°`],
+      ['横へ流される角度', (v) => `${Core.num(v.track) && Core.num(v.heading) && v.gs > 2 ? sided(Core.norm360(v.track - v.heading + 180) - 180, '右へ', '左へ', 0) : '—'}°`],
+    ]],
+    ['舵（指令 ／ 実位置）', [
+      ['ラダー', (v) => `${pair(v.rudderCmd, v.rudder)}°`],
+      ['エレベーター', (v) => `${pair(v.elevatorCmd, v.elevator)}°`],
+      ['サーボの電流', (v) => `${fix(v.rudderAmp, 2)} ／ ${fix(v.elevatorAmp, 2)} A`],
+      ['操舵の通信', (v) => (v.can === null ? '—' : v.can ? '受信中' : 'なし')],
+    ]],
+    ['場所', [
+      ['発進からの距離', (v) => meters(v.pos && session.home ? Core.dist(v.pos, session.home) : null)],
+      ['飛んだ距離', () => meters(session.flown)],
+      ['禁止区域まで', (v) => { const c = v.pos ? session.zone.clearance(v.pos) : null; return c !== null && c < 0 ? '中' : meters(c); }],
+      ['緯度', (v) => fix(v.lat, 5)],
+      ['経度', (v) => fix(v.lon, 5)],
+      ['誤差 ／ 衛星の数', (v) => `${fix(v.acc, 1)} m ／ ${fix(v.sats, 0)}`],
+    ]],
+    ['基板', [
+      ['受け始めてから', (v, t) => clock(t - session.start)],
+      ['電池', (v) => `${fix(v.battery, 1)} V`],
+      ['気温（基板）', (v) => `${fix(v.temp, 0)} ℃`],
+      ['印の数', (v) => fix(v.marks, 0)],
+      ['抜けたデータ', (v) => `${v.lost} 個`],
+    ]],
+  ];
+  const cells = [];
+  for (const [name, rows] of LIST) {
+    const h = document.createElement('h2');
+    h.textContent = name;
+    const dl = document.createElement('dl');
+    for (const [label, get] of rows) {
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = label;
+      dl.append(dt, dd);
+      cells.push([dd, get]);
+    }
+    const part = document.createElement('div');
+    part.append(h, dl);
+    $('data').firstElementChild.append(part);
+  }
+  // タブレットでは、地図、グラフ、一覧を全部並べる。高さが足りないときは、スマホと同じ切り替えにする。
+  const wide = matchMedia('(min-width: 700px) and (min-height: 900px), (min-width: 900px) and (min-height: 561px) and (orientation: landscape)');
+  (wide.onchange = () => document.body.classList.toggle('wide', wide.matches))();
+  let listed = -Infinity;
+  function renderList(v, t) {
+    if (Math.abs(t - listed) < 0.5) return; // 読めるように、0.5 sごとに変える
+    listed = t;
+    for (const [dd, get] of cells) text(dd, get(v, t));
   }
 
   const RANGES = [['close', 'そば'], ['wide', '広く'], ['all', '全体']];
   function setLook(more) {
     Object.assign(look, more);
     for (const b of $('plans').children) b.setAttribute('aria-pressed', b.value === look.range);
+    for (const b of $('views').children) b.setAttribute('aria-pressed', b.value === look.view);
+    $('stage').dataset.view = look.view;
+    text($('span'), look.span === 120 ? '10分を表示' : '2分を表示');
+    listed = -Infinity;
     text($('up'), look.up === 'north' ? '前を上に' : '北を上に');
     text($('mesh'), look.mesh === '1' ? '予報を消す' : '予報を出す');
     $('up').disabled = look.range === 'all'; // 全体は、いつも北が上
     if (session) render();
   }
-  $('plans').replaceChildren(
-    ...RANGES.map(([value, name]) => {
-      const b = document.createElement('button');
-      Object.assign(b, { type: 'button', value, textContent: name, onclick: () => setLook({ range: value }) });
-      return b;
-    }),
-  );
+  const choices = (id, key, list) =>
+    $(id).replaceChildren(
+      ...list.map(([value, name]) => {
+        const b = document.createElement('button');
+        Object.assign(b, { type: 'button', value, textContent: name, onclick: () => setLook({ [key]: value }) });
+        return b;
+      }),
+    );
+  choices('plans', 'range', RANGES);
+  choices('views', 'view', [['map', '地図'], ['graph', 'グラフ'], ['list', '一覧']]);
+  $('span').onclick = () => setLook({ span: look.span === 120 ? 600 : 120 });
   $('up').onclick = () => setLook({ up: look.up === 'north' ? 'track' : 'north' });
 
   $('mesh').onclick = () => setLook({ mesh: look.mesh === '1' ? '0' : '1' });

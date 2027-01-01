@@ -15,9 +15,22 @@
 // 16 u16 機首方位 [0.01度]                 16 u16 水平の誤差の目安 [0.01 m]
 // 18 u8  記録した印の数                    18 u8  衛星の数
 // 19 u8  電池の電圧 [0.05 V]               19 u8  有効の印（POS）
+//
+// 姿勢（MOTION）                          操舵（CONTROL）。追走用だけが受ける
+//  0 u8  種類<<4 | 版                       0 u8  種類<<4 | 版
+//  1 u8  連番                               1 u8  連番
+//  2 u32 基板の時刻 [ms]                    2 u32 基板の時刻 [ms]
+//  6 u16 有効の印（MOT）                    6 u16 有効の印（CTL）
+//  8 i16 左右の傾き [0.01度] 右が下で正     8 i16 ラダーの指令 [0.01度]
+// 10 i16 前後の傾き [0.01度] 機首上げで正  10 i16 ラダーの実位置 [0.01度]
+// 12 i16 曲がる速さ [0.01度/s] 右で正      12 i16 エレベーターの指令 [0.01度]
+// 14 i16 昇降の速さ [0.01 m/s] 上で正      14 i16 エレベーターの実位置 [0.01度]
+// 16 i16 上下の加速度 [0.001 G]            16 u16 ラダーのサーボの電流 [mA]
+// 18 i16 基板の気温 [0.1 ℃]                18 u16 エレベーターのサーボの電流 [mA]
+// 舵の符号とサーボの原点は決まっていない。CANのペイロードとは別の形である。
 (function (root) {
   const VERSION = 0;
-  const TYPE = { FLIGHT: 1, POSITION: 2 };
+  const TYPE = { FLIGHT: 1, POSITION: 2, MOTION: 3, CONTROL: 4 };
   const FLAG = {
     PITOT: 1 << 0, // 対気速度（ピトー管）が有効
     WIND: 1 << 1, // 対気速度（風車）が有効
@@ -32,6 +45,11 @@
     GS: 1 << 0, // 対地速度が有効
     TRACK: 1 << 1, // 進んでいる向きが有効
     ACC: 1 << 2, // 水平の誤差が有効
+  };
+  // 姿勢と操舵の項目。[名前, 有効の印, 倍率, 符号つきか] を、8バイト目から2バイトずつ並べる。
+  const FIELDS = {
+    motion: [['roll', 1, 100, true], ['pitch', 2, 100, true], ['turn', 4, 100, true], ['climb', 8, 100, true], ['load', 16, 1000, true], ['temp', 32, 10, true]],
+    control: [['rudderCmd', 1, 100, true], ['rudder', 2, 100, true], ['elevatorCmd', 4, 100, true], ['elevator', 8, 100, true], ['rudderAmp', 16, 1000, false], ['elevatorAmp', 32, 1000, false]],
   };
   const LENGTH = 20;
 
@@ -88,6 +106,24 @@
     return b;
   }
 
+  function encodeTable(type, d) {
+    const b = new DataView(new ArrayBuffer(LENGTH));
+    let f = 0;
+    FIELDS[type].forEach(([name, flag, scale, signed], i) => {
+      if (!has(d[name])) return;
+      f |= flag;
+      if (signed) b.setInt16(8 + i * 2, clamp(d[name] * scale, -32768, 32767), true);
+      else b.setUint16(8 + i * 2, clamp(d[name] * scale, 0, 65535), true);
+    });
+    b.setUint8(0, (TYPE[type.toUpperCase()] << 4) | VERSION);
+    b.setUint8(1, d.seq & 255);
+    b.setUint32(2, d.t >>> 0, true);
+    b.setUint16(6, f, true);
+    return b;
+  }
+  const encodeMotion = (d) => encodeTable('motion', d);
+  const encodeControl = (d) => encodeTable('control', d);
+
   // 読めないとき（長さ、種類、版が違うとき）はnullを返す。版の違う値を、数字として出さないため。
   function decode(b) {
     if (!b || b.byteLength < LENGTH) return null;
@@ -114,6 +150,15 @@
         battery: b.getUint8(19) ? b.getUint8(19) * 0.05 : null, // 0は、測れていないことを示す
       };
     }
+    for (const name of ['motion', 'control']) {
+      if (type !== TYPE[name.toUpperCase()]) continue;
+      const f = b.getUint16(6, true);
+      const m = { type: name, seq, t: b.getUint32(2, true) };
+      FIELDS[name].forEach(([key, flag, scale, signed], i) => {
+        m[key] = f & flag ? (signed ? b.getInt16(8 + i * 2, true) : b.getUint16(8 + i * 2, true)) / scale : null;
+      });
+      return m;
+    }
     if (type === TYPE.POSITION) {
       const fix = b.getUint8(2);
       const age = b.getUint8(3) / 100;
@@ -136,7 +181,7 @@
     return null;
   }
 
-  const Frame = { VERSION, TYPE, FLAG, POS, LENGTH, encodeFlight, encodePosition, decode };
+  const Frame = { VERSION, TYPE, FLAG, POS, LENGTH, encodeFlight, encodePosition, encodeMotion, encodeControl, FIELDS, decode };
   if (typeof module === 'object' && module.exports) module.exports = Frame;
   else root.Frame = Frame;
 })(typeof self === 'object' ? self : this);

@@ -101,9 +101,10 @@
         return;
       }
       const old = this[m.type];
-      if (old) this.lost += (m.seq - old.seq + 255) & 255;
       // 基板の時刻（位置では連番）が進んでいなければ、同じ内容を送り続けている。新しい値とみなさない。
-      const frozen = old && (m.type === 'flight' ? m.t === old.t : m.seq === old.seq);
+      const frozen = old && (m.type === 'position' ? m.seq === old.seq : m.t === old.t);
+      // 抜けは飛行データだけで数える。同じ内容の送り直しと、基板の再起動は数えない。
+      if (old && m.type === 'flight' && m.t > old.t) this.lost += (m.seq - old.seq + 255) & 255;
       this[m.type] = { ...m, rx: frozen ? old.rx : now, got: now };
       if (m.type !== 'position') return;
       if (!(m.fix > 0) || (old && now - old.got > this.stale.position)) this.fineSince = null; // 途切れていた間は、良い値が続いたと数えない
@@ -142,6 +143,7 @@
       // 飛行のデータが届いているのに時刻が進まないなら、基板の計測が止まっている。位置も信用しない。
       const halted = f && f.got - f.rx > this.stale.flight && now - f.got <= this.stale.flight;
       const p1 = p && p.fix > 0 && pAge <= this.stale.position && !this.rough && !halted ? p : null;
+      const part = (m, names) => Object.fromEntries(names.map((k) => [k, m && now - m.rx <= this.stale.flight ? m[k] : null]));
       const pitot = f1 ? f1.pitot : null;
       const wind = f1 ? f1.wind : null;
       return {
@@ -166,6 +168,11 @@
         gs: p1 ? p1.gs : null,
         track: p1 ? p1.track : null,
         acc: p1 ? p1.acc : null,
+        lat: p1 ? p1.lat : null,
+        lon: p1 ? p1.lon : null,
+        sats: p1 ? p1.sats : null,
+        ...part(this.motion, ['roll', 'pitch', 'turn', 'climb', 'load', 'temp']),
+        ...part(this.control, ['rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'rudderAmp', 'elevatorAmp']),
         lost: this.lost,
       };
     }
@@ -252,6 +259,81 @@
     const step = d < 100 ? 5 : 10;
     return Math.round(d / step) * step;
   };
+
+  // ---- 傾き ----
+
+  // 画面の端のバーに出す左右の傾き。下がった側のバーが下へ、上がった側が上へ伸びる。
+  // full度でいっぱいになる。色の境目 [度] は【仮】で、機体の限界とは関係がない。
+  const LEAN = { full: 10, steps: [3, 6] };
+  // 細かいゆれは0.3 sほどでならす。色は、境目より0.7度戻るまで変えない。画面の端で点滅すると、異常に見えるため。
+  class Lean {
+    constructor() {
+      this.reset();
+    }
+
+    reset() {
+      this.roll = this.at = null;
+      this.level = 0;
+    }
+
+    push(roll, now) {
+      if (!num(roll)) {
+        this.reset();
+        return null;
+      }
+      const k = this.roll === null ? 1 : 1 - Math.exp(-Math.max(0, now - this.at) / 0.3);
+      this.roll = (this.roll ?? 0) + (roll - (this.roll ?? 0)) * k;
+      this.at = now;
+      const over = (less) => LEAN.steps.filter((s) => Math.abs(this.roll) >= s - less).length;
+      this.level = Math.max(over(0), Math.min(this.level, over(0.7)));
+      return { right: Math.max(-1, Math.min(1, this.roll / LEAN.full)), level: this.level };
+    }
+  }
+
+  // ---- 記録 ----
+
+  // グラフに出す値を、直近の分だけ残す。欠けた値と、途切れた間は、線をつながない。
+  class Log {
+    constructor(keys, { every = 0.2, keep = 600 } = {}) {
+      Object.assign(this, { keys, every, keep, rows: [] });
+    }
+
+    push(now, v) {
+      const last = this.rows.at(-1);
+      if (last && now - last.now < this.every - 1e-6) return;
+      this.rows.push({ now, ...Object.fromEntries(this.keys.map((k) => [k, num(v[k]) ? v[k] : null])) });
+      let old = 0;
+      while (now - this.rows[old].now > this.keep) old++;
+      if (old > 50) this.rows.splice(0, old); // 毎回詰めると重いので、まとめて捨てる
+    }
+
+    recent(now, span) {
+      return this.rows.filter((r) => r.now >= now - span);
+    }
+
+    // 時刻atに一番近い行。0.5 sより離れていればnull
+    near(at) {
+      let best = null;
+      for (const r of this.rows) if (!best || Math.abs(r.now - at) < Math.abs(best.now - at)) best = r;
+      return best && Math.abs(best.now - at) <= 0.5 ? best : null;
+    }
+  }
+
+  // グラフの縦の範囲。切りのよい数にそろえ、狭くてもminだけの幅を取る。
+  function range(values, min) {
+    const list = values.filter(num);
+    if (!list.length) return [0, min];
+    const lo = Math.min(...list);
+    const hi = Math.max(...list);
+    const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find((s) => Math.max(hi - lo, min) / s <= 4) || 1000;
+    let a = Math.floor(lo / step) * step;
+    let b = Math.ceil(hi / step) * step;
+    while (b - a < min) {
+      b += step;
+      if (b - a < min) a -= step;
+    }
+    return [a, b];
+  }
 
   // ---- 受信の割合 ----
 
@@ -363,7 +445,24 @@
     reset() {
       this.inside = new Latch(0, 10);
       this.near = new Latch(this.zone?.near ?? -Infinity, (this.zone?.near ?? 0) + 30);
+      this.toward = new Latch(this.zone?.ahead ?? -Infinity, (this.zone?.ahead ?? 0) + 5);
+      this.ahead = null; // 向かっているときの、入るまでの時間 [s]、場所、画面に出す秒
       this.lost = null;
+    }
+
+    // 出す秒は、5 sごとに少なめにする。減るときはすぐ、増えるときは続いたときだけ変える。境目で行き来させないため。
+    count(time, now) {
+      const step = (t) => Math.max(0, Math.floor(t / 5) * 5);
+      const old = this.ahead?.sec;
+      if (old === undefined || step(time) < old) {
+        this.more = null;
+        return step(time);
+      }
+      if (step(time - 2) <= old) this.more = null;
+      else this.more ??= now;
+      if (this.more === null || now - this.more < 1) return old;
+      this.more = null;
+      return step(time - 2);
     }
 
     // 区域の端までの距離。負なら中にいる。区域のない会場ではInfinity。
@@ -375,29 +474,59 @@
       return c;
     }
 
-    // 'inside'、'near'、''のどれか
+    // このまま真っすぐ進んだとき、区域に入るまでの時間と場所。limit [s] までに入らなければnull。
+    // 曲がっている途中でも、いまの進路を延ばすだけにする。
+    entry(v, limit) {
+      if (!this.zone || !num(v.track) || !num(v.gs) || v.gs < 2) return null;
+      const far = v.gs * limit;
+      // 区域の端までの距離ぶんは、進んでも入らないので飛ばす。発進位置のまわりでは湖岸の帯を見ていないので、20 mずつ進む。
+      for (let d = 0; d <= far; ) {
+        const at = move(v.pos, v.track, d);
+        const c = this.clearance(at);
+        if (c <= 0) return { time: d / v.gs, at };
+        d += Math.max(5, this.base && dist(at, this.base) < this.zone.exempt ? Math.min(20, c) : c);
+      }
+      return null;
+    }
+
+    // 'inside'（中）、'toward'（向かっている）、'near'（近い）、''のどれか
     update(v) {
       if (!v.pos) {
+        this.ahead = null;
         // 位置がない間は出さない。すぐに戻ったときは、続きとして扱う。
         this.lost ??= v.now;
-        if (v.now - this.lost > 3) this.inside.value = this.near.value = false;
-        this.inside.since = this.near.since = null;
+        if (v.now - this.lost > 3) this.inside.value = this.near.value = this.toward.value = false;
+        this.inside.since = this.near.since = this.toward.since = null;
         return '';
       }
       this.lost = null;
       const c = this.clearance(v.pos);
       // 発進位置のまわりは、もともと区域に近い。発進のたびに出さないように、「近い」は離れてから見る。
       const near = this.near.push(this.base && dist(v.pos, this.base) < this.zone.exempt ? Infinity : c, v.now);
-      return this.inside.push(c, v.now) ? 'inside' : near ? 'near' : '';
+      const ahead = this.entry(v, (this.zone?.ahead ?? 0) + 5);
+      const toward = this.toward.push(ahead ? ahead.time : Infinity, v.now);
+      const inside = this.inside.push(c, v.now);
+      if (inside || !toward) this.ahead = null;
+      else if (ahead) this.ahead = { ...ahead, sec: this.count(ahead.time, v.now), now: v.now };
+      else if (this.ahead) {
+        // 進路が一瞬だけ外れた。消すと決まるまでは、前の場所と、減らした時間を使う。
+        const time = Math.max(0, this.ahead.time - (v.now - this.ahead.now));
+        this.ahead = { ...this.ahead, time, sec: this.count(time, v.now), now: v.now };
+      }
+      return inside ? 'inside' : this.ahead ? 'toward' : near ? 'near' : '';
     }
   }
 
-  // 一番目立たせる知らせ。何もなければnull。atは禁止区域の判定、nearTooは近いときも知らせるか。
-  function notice(v, at, nearToo) {
+  // 一番目立たせる知らせ。何もなければnull。atは禁止区域の判定、earlyは入る前から知らせるか、aheadはZone.ahead。
+  function notice(v, at, early, ahead) {
     if (at === 'inside') return { tone: 'warning', word: '禁止区域の中' };
     if (!v.link && !v.pos) return { tone: 'none', word: '受信なし' };
     if (!v.pos) return { tone: 'none', word: '位置なし' };
-    if (at === 'near' && nearToo) return { tone: 'near', word: '禁止区域が近い' };
+    if (at === 'toward' && early) {
+      if (!ahead.sec) return { tone: 'toward', word: 'まもなく区域', voice: 'まもなく禁止区域' };
+      return { tone: 'toward', word: `区域まで ${ahead.sec}秒`, voice: `禁止区域まで${ahead.sec}秒` };
+    }
+    if (at === 'near' && early) return { tone: 'near', word: '禁止区域が近い' };
     return null;
   }
 
@@ -432,7 +561,7 @@
   // 3文字までに収める。10以上は小数を出さない。
   const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
 
-  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, Reception, Trail, cover, Zone, notice, Steady, fmtShort };
+  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, LEAN, Lean, Log, range, Reception, Trail, cover, Zone, notice, Steady, fmtShort };
   if (typeof module === 'object' && module.exports) module.exports = Core;
   else root.Core = Core;
 })(typeof self === 'object' ? self : this);

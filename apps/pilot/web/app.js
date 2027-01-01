@@ -26,7 +26,7 @@
       // 残せなくても、いまの画面には効く
     }
     const stage = $('stage');
-    for (const k of ['layout', 'color', 'alt', 'rpm']) stage.dataset[k] = look[k];
+    for (const k of ['layout', 'color', 'alt', 'rpm', 'lean']) stage.dataset[k] = look[k];
     const plan = Looks.planFor(look);
     for (const b of $('plans').children) b.setAttribute('aria-pressed', b.value === plan);
     $('about').textContent = plan ? Looks.PLANS.find((p) => p.key === plan).about : '設定を変えた画面';
@@ -80,7 +80,7 @@
   let said = -Infinity;
   let spoken = '';
   function speak(say, real) {
-    const word = say && say.tone !== 'none' && look.voice === '1' ? say.word : '';
+    const word = say && say.tone !== 'none' && look.voice === '1' ? say.voice || say.word : '';
     if (word !== spoken) said = -Infinity; // 言葉が変わったら、すぐに読む
     spoken = word;
     if (!word || !self.speechSynthesis || real - said < 6) return;
@@ -97,9 +97,9 @@
   };
 
   function render() {
-    const { v, at, dir, wind } = session.last;
+    const { v, at, ahead, dir, wind, lean } = session.last;
     const t = v.now;
-    const say = (session.last.say = Core.notice(v, at, look.warn === 'near'));
+    const say = (session.last.say = Core.notice(v, at, look.warn === 'early', ahead));
     const stage = $('stage');
     stage.dataset.notice = say ? say.tone : '';
     text($('notice'), say ? say.word : '');
@@ -120,7 +120,20 @@
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, look, u });
+    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, ahead: look.warn === 'early' ? ahead : null, look, u });
+    showLean(lean);
+  }
+
+  // 傾き。分からないときは、バーを灰色にする。水平と見分けるため。
+  function showLean(k) {
+    for (const [id, side] of [['leanL', -1], ['leanR', 1]]) {
+      const el = $(id);
+      const x = k ? k.right * side : 0; // 正なら、その側が下がっている
+      el.dataset.level = k ? k.level : 'none';
+      const bar = el.querySelector('i').style;
+      bar.top = `${50 + Math.min(0, x) * 50}%`;
+      bar.height = `${Math.abs(x) * 50}%`;
+    }
   }
 
   function restart() {
