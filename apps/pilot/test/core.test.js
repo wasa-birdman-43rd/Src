@@ -345,10 +345,43 @@ test('禁止区域：湖の中の小さな岩のまわりでも知らせる', ()
   }
 });
 
+test('禁止区域：プラットホームの先端より後ろは、発進位置のまわりでも区域にする', () => {
+  const { base, zone } = Venues.biwa;
+  const z = new Core.Zone(site);
+  const at = (turn, far) => Core.move(site.proj.toXY(base), base.dir + turn, far);
+  // 前と真横は区域でない。発進位置と、そのすぐ後ろでも知らせない
+  for (const turn of [-80, -45, 0, 45, 80]) for (const far of [0, 100, 300, 600]) assert.ok(z.clearance(at(turn, far)) > 0, `前 ${turn}度 ${far} m`);
+  assert.ok(z.clearance(at(180, 40)) > 0);
+  // 後ろは、湖岸からの帯につながるまで、すき間なく区域にする
+  for (let turn = 95; turn <= 265; turn += 5) for (let far = 60; far <= 1000; far += 10) {
+    const p = at(turn, far);
+    if (site.shore.signed(p) > 0 && site.shore.signed(p) < zone.shore) assert.ok(z.clearance(p) < 0, `後ろ ${turn}度 ${far} m`);
+  }
+  // 引き返して後ろへ回ると、向かっていることを知らせてから、中に入る
+  const seen = new Set();
+  during(0, 60, (now) => seen.add(z.update({ now, pos: at(0, 300 - 7 * now), track: Core.norm360(base.dir + 180), gs: 7 })));
+  assert.deepEqual([...seen], ['', 'toward', 'inside']);
+});
+
+test('禁止区域までの距離：湖岸の帯を見ていない発進位置のまわりでは、数字を出さない', () => {
+  const { base, zone } = Venues.biwa;
+  const z = new Core.Zone(site);
+  const at = (turn, far) => Core.move(site.proj.toXY(base), base.dir + turn, far);
+  for (const turn of [-60, 0, 45]) assert.equal(z.distance(at(turn, zone.exempt - 10)), null, `${turn}度`);
+  assert.ok(z.distance(at(180, 100)) < 0, '中にいれば、発進位置のまわりでも中とする');
+  assert.equal(z.distance(at(0, 2000)), z.clearance(at(0, 2000)));
+  // 数字を出す所では、近くにもっと近い区域が無い
+  for (let turn = -60; turn <= 60; turn += 15) {
+    const p = at(turn, zone.exempt + 20);
+    const d = z.distance(p);
+    for (let a = 0; a < 360; a += 10) if (d > 40) assert.ok(z.clearance(Core.move(p, a, d - 20)) > 0, `${turn}度 ${a}度`);
+  }
+});
+
 test('禁止区域：多角形で足した区域は、発進位置のまわりでも効く', () => {
   const base = site.proj.toXY(Venues.biwa.base);
   const ring = [[100, -100], [300, -100], [300, 100], [100, 100]].map(([x, y]) => site.proj.toLL([base[0] + x, base[1] + y]));
-  const z = new Core.Zone(new Core.Site({ ...Venues.biwa, zone: { ...Venues.biwa.zone, areas: [ring] } }, Lake));
+  const z = new Core.Zone(new Core.Site({ ...Venues.biwa, zone: { ...Venues.biwa.zone, behind: null, areas: [ring] } }, Lake));
   const c = (x, y) => Math.round(z.clearance([base[0] + x, base[1] + y]));
   assert.deepEqual([c(200, 0), c(50, 0), c(310, 0), c(-200, 0)], [-100, 50, 10, 300]);
   const see = (x, from) => {

@@ -75,6 +75,18 @@
       this.venue = venue;
       this.proj = makeProj(venue.origin);
       this.shore = venue.type === 'lake' ? new Shore(lake.rings, this.proj) : null;
+      this.areas = this.zoneAreas();
+    }
+
+    // 湖岸からの帯のほかの禁止区域。多角形を、地図の上の座標 [m] で並べる
+    zoneAreas() {
+      const { base, zone } = this.venue;
+      const areas = (zone?.areas || []).map((r) => r.map(this.proj.toXY));
+      if (zone?.behind) {
+        const arc = (r) => Array.from({ length: 31 }, (_, i) => move(this.proj.toXY(base), base.dir + 90 + i * 6, r));
+        areas.push([...arc(zone.behind.to), ...arc(zone.behind.from).reverse()]);
+      }
+      return areas;
     }
 
     // 発進する場所と向き。滑走路の会場では、南の端から30 m入った所から、北へ向かう
@@ -504,7 +516,7 @@
       this.shore = site.shore;
       this.zone = site.venue.zone;
       this.base = this.zone?.shore && site.proj.toXY(site.venue.base);
-      this.areas = (this.zone?.areas || []).map((r) => r.map(site.proj.toXY));
+      this.areas = site.areas;
       this.reset();
     }
 
@@ -545,6 +557,13 @@
       if (this.base && !this.aroundBase(p)) c = this.shore.signed(p) - this.zone.shore;
       for (const r of this.areas) c = Math.min(c, outside(r, p));
       return c;
+    }
+
+    // 画面に出す、区域までの距離 [m]。中では負。
+    // 発進位置のまわりでは湖岸からの帯を見ていないので、外にいる間は分からないとする。遠い値を出すと、余裕があると読み違える。
+    distance(p) {
+      const c = this.clearance(p);
+      return c > 0 && this.aroundBase(p) ? null : c;
     }
 
     // このまま真っすぐ進んだとき、区域に入るまでの時間と場所。limit [s] までに入らなければnull。

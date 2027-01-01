@@ -3,7 +3,7 @@
 使い方：python3 apps/pilot/app/build.py 出力先.apk [--private private.js]
 
 Node.js 22以上、JDK 21、Android SDKが要る。SDKの場所を、環境変数ANDROID_HOMEに入れておく。組み立ての途中のものは、build/ に作る（Gitに入らない）。
---private を付けたものは、公開できない資料にもとづく区域を含む。班の外へ渡さない。名前とIDを分けるので、公開用と並べて入れられる。
+--private を付けたものは、公開しない設定（README.md）を含む。班の外へ渡さない。名前とIDを分けるので、公開用と並べて入れられる。
 """
 
 import argparse
