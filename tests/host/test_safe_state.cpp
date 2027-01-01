@@ -49,7 +49,7 @@ int wdi() {
 void test_external_watchdog(bool floating_level) {
     board::enter_safe_state();
     fake::pins[board::pin::kWdi].input = floating_level;
-    board::Beats<2> beats{};
+    std::array<std::uint32_t, 2> beats{};
     board::ExternalWatchdog<2> watchdog;
 
     watchdog.update(beats);

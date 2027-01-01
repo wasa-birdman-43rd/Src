@@ -47,7 +47,6 @@ enum class AxisPhase : std::uint8_t {
     kNormal,     // 指令のとおりに動かす
     kReturning,  // トリムの位置へ戻している
     kAtTrim,     // トリムの位置で待つ。離れていれば、追いつき中と同じ速さで動かす
-    kHolding,    // 整備モード。指令を使わず、hold_target_で止める
 };
 
 enum class TrimSource : std::uint8_t { kUnknown, kEstimated, kRetained, kReceived };
@@ -85,13 +84,15 @@ class Steering {
     // 範囲外か、今の位置を読めていなければ、falseを返す。
     [[nodiscard]] bool jog(int axis, int target);
     void stop_jog();
+    // 整備モードで、舵を止める位置。整備モードでないか、サーボの返信が無ければnullopt。
+    std::optional<float> hold_target(int axis) const { return axes_[axis].hold_target; }
 
     // 操舵の周期ごとに呼ぶ。
     Output step(TimeUs now);
 
-    bool inhibited() const { return inhibited_; }
-    bool needs_position(int axis) const { return !inhibited_ && !axes_[axis].position_known; }
-    // 続けて返信が無い。指令は送り続ける（返信の線だけが切れて、届いていることがあるため）。
+    bool needs_position(int axis) const { return !inhibited_ && !axes_[axis].position; }
+    // 続けて返信が無い。返信の線だけが切れて、届いていることがあるため、指令は送り続ける。
+    // 整備モードでは送らない。電源を入れ直したときに、舵が急に動かないようにする。
     bool servo_fault(int axis) const { return axes_[axis].missed >= kServoFaultCount; }
     AxisPhase phase(int axis) const { return axes_[axis].phase; }
     TrimSource trim_source() const { return trim_source_; }
@@ -100,32 +101,31 @@ class Steering {
   private:
     struct Axis {
         AxisPhase phase = AxisPhase::kWaiting;
-        float position = 0;  // 最後に送った位置。丸める前の値
-        bool position_known = false;
-        int missed = 0;  // 続けて返信が無かった回数。kServoFaultCountで止める
+        std::optional<float> position;  // 最後に送った位置。丸める前の値。分からなければnullopt
+        bool sent = false;  // positionは、読んだだけでなく送った値。再起動の前に送った値も含む
+        int missed = 0;     // 続けて返信が無かった回数。kServoFaultCountで止める
         TimeUs return_remaining = 0;
+        std::optional<float> hold_target;  // 整備モードで止める位置
     };
 
     void load_retained(const Settings& settings);
     void save_retained();
     void estimate_trim_if_needed(const Settings& settings, bool fresh, TimeUs now);
-    void step_axis(const AxisSettings& s, int index, bool fresh, TimeUs elapsed);
+    std::optional<std::int16_t> step_axis(const AxisSettings& s, int index, bool fresh,
+                                          TimeUs elapsed);
     Output step_holding(TimeUs elapsed);
     bool is_fresh(TimeUs now) const { return now - last_command_at_ < kCommandTimeoutUs; }
 
     core::Sealed<RetainedState>& retained_;
     core::Sealed<Settings> settings_{};
     bool inhibited_ = true;
-    bool position_retained_ = false;
     bool holding_ = false;
-    float hold_target_[kAxisCount] = {};
 
     Axis axes_[kAxisCount];
     std::int16_t trim_[kAxisCount] = {};
     TrimSource trim_source_ = TrimSource::kUnknown;
 
-    StickCommand command_{};
-    bool command_received_ = false;
+    std::optional<StickCommand> command_;
     TimeUs last_command_at_ = 0;  // 起動直後は起動した時刻。途絶の判定に使う
     std::optional<TimeUs> waiting_trim_since_;
     TimeUs last_step_at_ = 0;

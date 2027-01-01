@@ -54,7 +54,7 @@ def ask(port, command, timeout=2.0):
 
 MAINTENANCE_HELP = """整備モードに入った。舵は今の位置で止まっている。位置の単位はICSの目盛り。
   r 7550      ラダーを7550へゆっくり動かす。エレベーターは r の代わりに e
-  r +5        今の目標から5だけ動かす。-5 も同じ
+  r +5        止める位置を5だけ動かす。-5 も同じ
   s           止める
   q           終わる。基板は再起動し、通常に戻る"""
 
@@ -72,15 +72,18 @@ def maintain(port, read=input, show=print):
         # 3 s届かないと基板が再起動するので、1回失敗しても間に合う間隔で送る。
         while not finished.wait(1.0):
             try:
-                ok, _ = send("maint_keep", 0.5)
+                ok, values = send("maint_keep", 0.5)
+                trouble = None if ok else values["code"]
             except (OSError, TimeoutError):
-                ok = False
-            if not ok:
-                show("基板から応答が無い。続くときは、qで終わってやり直す")
+                trouble = "応答が無い"
+            if trouble == "not_in_maintenance":
+                show("基板が再起動し、整備モードが終わっている。qで終わってやり直す")
+            elif trouble:
+                show(f"基板が答えない: {trouble}。続くときは、qで終わってやり直す")
 
     def targets():
         values = send("status")[1]
-        return {"r": int(values["rudder_position"]), "e": int(values["elevator_position"])}
+        return {"r": int(values["rudder_target"]), "e": int(values["elevator_target"])}
 
     ok, values = send("maint_enter")
     if not ok:
@@ -89,21 +92,18 @@ def maintain(port, read=input, show=print):
     threading.Thread(target=keep_alive, daemon=True).start()
     try:
         show(MAINTENANCE_HELP)
-        target = targets()
         while (text := read("> ").strip()) != "q":
             jog = re.fullmatch(r"([re]) *([+-]?)(\d+)", text)
             if jog:
                 axis, sign, number = jog.groups()
-                position = int(sign + number) + (target[axis] if sign else 0)
+                position = int(sign + number) + (targets()[axis] if sign else 0)
                 name = {"r": "rudder", "e": "elevator"}[axis]
                 ok, values = send(f"jog axis={name} to={position}")
-                if ok:
-                    target[axis] = position
                 show(f"{name} → {position}" if ok else f"動かせない: {values['code']}")
             elif text == "s":
-                send("jog_stop")
-                target = targets()
-                show(f"止めた。ラダー {target['r']}、エレベーター {target['e']}")
+                ok, values = send("jog_stop")
+                place = "ラダー {r}、エレベーター {e}".format(**targets())
+                show(f"止めた。{place}" if ok else f"止められない: {values['code']}")
             elif text:
                 show(MAINTENANCE_HELP)
     except (EOFError, KeyboardInterrupt):

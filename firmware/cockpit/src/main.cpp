@@ -16,9 +16,7 @@ namespace {
 
 constexpr char kTag[] = "cockpit";
 
-// 外部WDTの条件にするタスク。ADC・入力、CAN送信、トリム入力も、作るときに加える。
-enum Monitored { kSteeringTask, kMonitoredCount };
-board::Beats<kMonitoredCount> beats;
+platform::Task steering_control, monitor_control;
 
 // 起動時に読み、タスクを始めた後は変えない。
 std::optional<settings::Loaded<cockpit::Settings>> stored;
@@ -27,14 +25,15 @@ void steering_task(void*) {
     static cockpit::Steering steering;
     steering.begin(stored ? stored->value : cockpit::Settings{}, platform::restarted_by_fault(),
                    esp_timer_get_time());
-    platform::run_periodic(10, &beats[kSteeringTask], [](core::TimeUs now) {
+    steering_control.run_periodic(10, [](core::TimeUs now) {
         // 仮。ADCが未実装なので、入力は始まらず、両軸とも0・無効のままになる。
         // 設定が壊れたときの読み直しは、ADC・入力タスクと一緒に作る。
         steering.step(cockpit::InputState{}, now);
     });
 }
 
-platform::Task steering_control, monitor_control;
+// 外部WDTの条件にするタスクを渡す。ADC・入力、CAN送信、トリム入力も、作るときに加える。
+void monitor_task(void*) { platform::run_monitor(monitor_control, steering_control); }
 
 const char* settings_state() {
     if (!stored) return "none";
@@ -56,9 +55,8 @@ extern "C" void app_main() {
     stored = settings::load<cockpit::Settings>(storage, owner);
 
     const bool watchdog_ok = platform::start_task_watchdog();
-    steering_control.start("steering", steering_task, nullptr, 20);
-    monitor_control.start("monitor", platform::monitor_task<kMonitoredCount>, &beats,
-                          platform::kMonitorPriority);
+    steering_control.start("steering", steering_task, 20);
+    monitor_control.start("monitor", monitor_task, platform::kMonitorPriority);
 
     // ここから先は、遅れても操舵を妨げない。
     ESP_LOGI(kTag, "version=%s reset_reason=%d watchdog=%s", esp_app_get_description()->version,
@@ -69,13 +67,13 @@ extern "C" void app_main() {
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
     for (unsigned i = 0;; ++i) {
-        if (i % 50 == 0) gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
+        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
         usb_service.poll([&](usb::Reply& reply) {
             reply.add("watchdog", steering_control.watched() && monitor_control.watched());
             reply.add("settings", settings_state());
             reply.add("rudder_calibrated", calibrated(core::kRudder));
             reply.add("elevator_calibrated", calibrated(core::kElevator));
-            reply.add("steering_count", beats[kSteeringTask].load());
+            reply.add("steering_count", steering_control.count());
             reply.add("steering_stack_free", steering_control.stack_free());
             reply.add("monitor_stack_free", monitor_control.stack_free());
         });

@@ -4,7 +4,6 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -12,22 +11,16 @@
 
 namespace board {
 
-// 見張るタスクが、1周の仕事を終えるたびに1増やす数。
-template <std::size_t N>
-using Beats = std::array<std::atomic<std::uint32_t>, N>;
-
 template <std::size_t N>
 class ExternalWatchdog {
   public:
-    // 50 msごとに呼ぶ。前に呼んだときから、全部の数が進んでいれば反転する。
+    // 50 msごとに呼ぶ。countsは、見張るタスクが1周の仕事を終えた回数。
+    // 前に呼んだときから、全部の数が進んでいれば反転する。
     // 初めて全部が進むまでは、Hi-Zのままにして外部ウォッチドッグを働かせない。
-    void update(const Beats<N>& beats) {
+    void update(const std::array<std::uint32_t, N>& counts) {
         bool all_moved = true;
-        for (std::size_t i = 0; i < N; ++i) {
-            const std::uint32_t count = beats[i].load(std::memory_order_relaxed);
-            all_moved &= count != last_[i];
-            last_[i] = count;
-        }
+        for (std::size_t i = 0; i < N; ++i) all_moved &= counts[i] != last_[i];
+        last_ = counts;
         if (all_moved) toggle();
     }
 

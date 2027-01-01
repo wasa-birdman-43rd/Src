@@ -46,7 +46,7 @@ struct Loaded {
 template <typename T, typename Storage>
 [[nodiscard]] std::optional<Record<T>> read_slot(Storage& storage, const Owner& owner, int slot) {
     core::Sealed<Record<T>> stored{};
-    Record<T> record;
+    Record<T> record{};
     if (!storage.read(slot, &stored, sizeof(stored)) || !stored.open(record)) return std::nullopt;
     if (record.owner != owner) return std::nullopt;
     return record;

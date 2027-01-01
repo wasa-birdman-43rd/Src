@@ -30,10 +30,7 @@ constexpr char kTag[] = "measurement";
 constexpr core::TimeUs kAltitudeStaleUs = 500'000;  // 計測基板の仕様書 §8（案）
 constexpr core::TimeUs kRecordStaleUs = 5'000'000;  // 仮
 
-// 外部WDTの条件にするタスク。記録の書込みは、カードの遅れで数秒止まり得るので含めない（計測基板の仕様書 §6）。
-// 止まったことは、LEDとstatusで分かる（recording_now）。
-enum Monitored { kMeasureTask, kMonitoredCount };
-board::Beats<kMonitoredCount> beats;
+platform::Task measure_control, monitor_control;
 
 LogSink log_sink;
 
@@ -113,7 +110,7 @@ void measure_task(void*) {
     pulses.begin();
     ESP_LOGI(kTag, "i2c=%d altimeter=%d pulses=%d", bus_ok, altimeter_ok, pulses_ok);
 
-    platform::run_periodic(10, &beats[kMeasureTask], [](core::TimeUs now) {
+    measure_control.run_periodic(10, [](core::TimeUs now) {
         if (bus_ok) sensors.poll(bus, log_sink, now);
         if (pulses_ok) pulses.poll();
         if (altimeter_ok) {
@@ -155,7 +152,9 @@ void measure_task(void*) {
     });
 }
 
-platform::Task measure_control, monitor_control;
+// 外部WDTの条件にするタスクを渡す。記録の書込みは、カードの遅れで数秒止まり得るので含めない
+// （計測基板の仕様書 §6）。止まったことは、LEDとstatusで分かる（recording_now）。
+void monitor_task(void*) { platform::run_monitor(monitor_control, measure_control); }
 
 Latest read_latest() {
     portENTER_CRITICAL(&latest_mux);
@@ -265,14 +264,13 @@ extern "C" void app_main() {
     log_sink.begin(esp_random());
 
     const bool watchdog_ok = platform::start_task_watchdog();
-    measure_control.start("measure", measure_task, nullptr, 20);
-    monitor_control.start("monitor", platform::monitor_task<kMonitoredCount>, &beats,
-                          platform::kMonitorPriority);
+    measure_control.start("measure", measure_task, 20);
+    monitor_control.start("monitor", monitor_task, platform::kMonitorPriority);
 
     // ここから先は、遅れても計測を妨げない。
     logfmt::Boot boot = {};
     // 捕捉のタイマーが始まるのを待つ。始まらなければ、capture_hzは0になる。
-    for (int i = 0; i < 1000 && beats[kMeasureTask] == 0; ++i) vTaskDelay(1);
+    for (int i = 0; i < 1000 && measure_control.count() == 0; ++i) vTaskDelay(1);
     boot.capture_hz = pulses_hz();
     boot.reset_reason = esp_reset_reason();
     std::strncpy(boot.version, esp_app_get_description()->version, sizeof(boot.version) - 1);

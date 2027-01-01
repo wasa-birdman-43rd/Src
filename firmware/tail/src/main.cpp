@@ -2,6 +2,7 @@
 //
 // CANが未実装なので、舵の位置を読むだけで、整備モードのほかでは舵を動かさない。
 #include <atomic>
+#include <cmath>
 #include <optional>
 
 #include "board/safe_state.hpp"
@@ -21,9 +22,7 @@ namespace {
 
 constexpr char kTag[] = "tail";
 
-// 外部WDTの条件にするタスク。
-enum Monitored { kSteeringTask, kMonitoredCount };
-board::Beats<kMonitoredCount> beats;
+platform::Task steering_control, monitor_control;
 
 std::optional<settings::Loaded<tail::Settings>> stored;  // 起動時に読み、タスクを始めた後は変えない
 RTC_NOINIT_ATTR core::Sealed<tail::RetainedState> retained;  // 再起動で消えないRAM
@@ -38,6 +37,7 @@ constexpr core::TimeUs kServoPowerUpUs = 500'000;
 // 操舵のタスクが書き、USBの応答とLEDに使う。
 struct ServoState {
     std::atomic<int> position = -1;  // 読めなければ-1
+    std::atomic<int> target = -1;    // 整備モードで止める位置。無ければ-1
     std::atomic<unsigned> no_reply = 0;
     std::atomic<bool> fault = false;
 } servo_state[core::kAxisCount];
@@ -56,6 +56,7 @@ void talk_to_servo(tail::IcsUart& uart, tail::Steering& steering, int axis,
                                                : tail::ics::measure(uart, kServoId[axis]);
     steering.on_servo_reply(axis, position);
     servo_state[axis].position = position.value_or(-1);
+    servo_state[axis].target = std::lround(steering.hold_target(axis).value_or(-1));
     servo_state[axis].fault = steering.servo_fault(axis);
     if (!position) ++servo_state[axis].no_reply;
 }
@@ -91,7 +92,7 @@ void steering_task(void*) {
     steering.begin(stored ? std::optional(stored->value) : std::nullopt,
                    platform::restarted_by_fault(), esp_timer_get_time());
     static tail::Maintenance maintenance(steering);
-    platform::run_periodic(10, &beats[kSteeringTask], [](core::TimeUs now) {
+    steering_control.run_periodic(10, [](core::TimeUs now) {
         update_maintenance(maintenance, now);
         in_maintenance = steering.holding();
         const tail::Output output = steering.step(now);
@@ -104,7 +105,8 @@ void steering_task(void*) {
     });
 }
 
-platform::Task steering_control, monitor_control;
+// 外部WDTの条件にするタスクを渡す。
+void monitor_task(void*) { platform::run_monitor(monitor_control, steering_control); }
 
 const char* settings_state() {
     if (!stored) return "none";
@@ -119,9 +121,11 @@ void add_status(usb::Reply& reply) {
     reply.add("maintenance", in_maintenance);
     reply.add("rudder_position", rudder.position);
     reply.add("elevator_position", elevator.position);
+    reply.add("rudder_target", rudder.target);
+    reply.add("elevator_target", elevator.target);
     reply.add("rudder_no_reply", rudder.no_reply);
     reply.add("elevator_no_reply", elevator.no_reply);
-    reply.add("steering_count", beats[kSteeringTask].load());
+    reply.add("steering_count", steering_control.count());
     reply.add("steering_stack_free", steering_control.stack_free());
     reply.add("monitor_stack_free", monitor_control.stack_free());
 }
@@ -138,9 +142,8 @@ extern "C" void app_main() {
     stored = settings::load<tail::Settings>(storage, owner);
 
     const bool watchdog_ok = platform::start_task_watchdog();
-    steering_control.start("steering", steering_task, nullptr, 20);
-    monitor_control.start("monitor", platform::monitor_task<kMonitoredCount>, &beats,
-                          platform::kMonitorPriority);
+    steering_control.start("steering", steering_task, 20);
+    monitor_control.start("monitor", monitor_task, platform::kMonitorPriority);
 
     // ここから先は、遅れても操舵を妨げない。
     ESP_LOGI(kTag, "version=%s reset_reason=%d watchdog=%s", esp_app_get_description()->version,
@@ -150,10 +153,12 @@ extern "C" void app_main() {
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
     board::drive(board::pin::kLedError, false);
+    const bool settings_ok = stored && !stored->only_copy && tail::is_valid(stored->value);
     for (unsigned i = 0;; ++i) {
-        if (i % 50 == 0) gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
-        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedError),
-                       servo_state[core::kRudder].fault || servo_state[core::kElevator].fault);
+        gpio_set_level(static_cast<gpio_num_t>(board::pin::kLedStat), i / 50 % 2);
+        gpio_set_level(
+            static_cast<gpio_num_t>(board::pin::kLedError),
+            !settings_ok || servo_state[core::kRudder].fault || servo_state[core::kElevator].fault);
         usb_service.poll(add_status, request_maintenance);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

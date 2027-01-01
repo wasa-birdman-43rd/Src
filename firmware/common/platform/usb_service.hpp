@@ -26,12 +26,13 @@ class UsbService {
     // 先頭の文（"ok" か "err code=種類"）を返す。
     template <typename AddStatus, typename Handle>
     void poll(AddStatus add_status, Handle handle) {
-        char c;
+        char c = 0;
         // 送られ続けても、1行の長さごとに戻る。
         for (std::size_t i = 0; i < usb::kMaxLine && read(STDIN_FILENO, &c, 1) == 1; ++i) {
             const auto line = reader_.push(c);
             const auto request = line ? usb::parse_request(*line) : std::nullopt;
             if (request) answer(*request, add_status, handle);
+            if (line && line->starts_with('$') && !request) ++rejected_;
         }
     }
 
@@ -51,6 +52,7 @@ class UsbService {
             reply.add("uptime_ms", esp_timer_get_time() / 1000);
             reply.add("reset_reason", esp_reset_reason());
             reply.add("main_stack_free", uxTaskGetStackHighWaterMark(nullptr));
+            reply.add("usb_rejected", rejected_);
             add_status(reply);
         }
         const std::string_view line = reply.finish();
@@ -61,7 +63,7 @@ class UsbService {
 
     void add_hello(usb::Reply& reply) const {
         const auto& m = owner_.mac;
-        char mac[13];
+        char mac[13] = {};
         std::snprintf(mac, sizeof(mac), "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4],
                       m[5]);
         reply.add("board", board_name(owner_.board));
@@ -85,6 +87,7 @@ class UsbService {
 
     settings::Owner owner_;
     usb::LineReader reader_;
+    std::uint32_t rejected_ = 0;  // 形式かCRCが合わず、捨てた要求の数
 };
 
 }  // namespace platform

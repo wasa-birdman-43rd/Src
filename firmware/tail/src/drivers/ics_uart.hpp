@@ -48,8 +48,10 @@ class IcsUart {
         uart_write_bytes(kPort, command.data(), command.size());
         const int received = uart_read_bytes(kPort, reply.data(), reply.size(), kReplyTimeout);
         if (received != static_cast<int>(reply.size())) return false;
-        for (uart_event_t event; xQueueReceive(events_, &event, 0);) {
-            if (event.type != UART_DATA) return false;  // パリティの誤りなど
+        for (UBaseType_t left = uxQueueMessagesWaiting(events_); left > 0; --left) {
+            uart_event_t event = {};
+            // パリティの誤りなど
+            if (!xQueueReceive(events_, &event, 0) || event.type != UART_DATA) return false;
         }
         return true;
     }

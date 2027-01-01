@@ -92,7 +92,8 @@ void test_enter() {
           "途絶の後に入れる。送り直しても同じ");
     bench.commanded = true;
     bench.run(2'000'000);
-    check(bench.servo[0] == before[0] && bench.servo[1] == before[1],
+    check(bench.servo[0] == before[0] && bench.servo[1] == before[1] &&
+              bench.ask("maint_enter") == "ok",
           "入った後は、指令が届いても、今の位置を保つ");
 }
 
@@ -111,14 +112,26 @@ void test_jog() {
         check(bench.ask("jog", "axis=elevator to=8100") == "ok", "エレベーターを動かす");
         const int stopped = bench.servo[0];
         bench.run(1'000'000);
-        check(bench.servo[0] == stopped && bench.servo[1] == 8100 - bench.load,
-              "動くのは1台だけで、前の1台は途中で止まる");
+        check(bench.servo[0] == stopped && bench.servo[1] == 8100 - bench.load &&
+                  std::abs(*bench.steering.hold_target(kRudder) - stopped - bench.load) <= 0.5f &&
+                  bench.steering.hold_target(kElevator) == 8100,
+              "動くのは1台だけで、前の1台は途中で止まる。止める位置を答える");
         check(bench.ask("jog", "axis=elevator to=3500") == "ok", "遠くへ動かす");
         bench.run(100'000);
         check(bench.ask("jog_stop") == "ok", "止める");
         const int halfway = bench.servo[1];
         bench.run(1'000'000);
         check(bench.servo[1] == halfway && bench.largest_step <= kMaxStep, "途中の位置で止まる");
+        check(bench.ask("jog", "axis=elevator to=3500") == "ok", "もう一度動かす");
+        bench.run(100'000);
+        check(bench.ask("maint_enter") == "ok", "動いている途中で入り直す");
+        const int entered = bench.servo[1];
+        bench.run(1'000'000);
+        check(bench.servo[1] == entered, "入り直したら、途中の位置で止まる");
+        check(bench.ask("jog", "axis=elevator to=7600") == "ok", "動かす");
+        bench.commanded = true;
+        bench.run(2'000'000);
+        check(bench.servo[1] == 7600 - bench.load, "途中で初めてのトリムが届いても、止まらない");
         check(bench.ask("jog", "axis=rudder to=3499") == "err code=cannot_move" &&
                   bench.ask("jog", "axis=rudder to=11501") == "err code=cannot_move" &&
                   bench.ask("jog", "axis=rudder") == "err code=cannot_move",
@@ -138,16 +151,16 @@ void test_servo_power() {
     bench.run(100'000);
     check(bench.servo[0] == 7700, "返信が来たら、その位置で止める");
 
+    check(bench.ask("jog", "axis=rudder to=9000") == "ok", "遠くへ動かす");
     bench.powered[kRudder] = false;
     bench.run(100'000);
+    check(bench.ask("jog", "axis=rudder to=9000") == "err code=cannot_move" &&
+              !bench.steering.hold_target(kRudder),
+          "返信の無くなったサーボは動かさない");
     bench.servo[kRudder] = 7000;
     bench.powered[kRudder] = true;
-    // 電源が戻った最初の周期は、返信だけがあり、まだ動いていない。
-    bench.steering.on_servo_reply(kRudder, 7000);
-    bench.largest_step = 0;
     bench.run(2'000'000);
-    check(bench.servo[0] == 7700 && bench.largest_step <= kMaxStep,
-          "電源が戻ったら、そのときの位置からゆっくり戻る");
+    check(bench.servo[0] == 7000, "電源が戻ったら、前の目標へ動かず、そのときの位置で止める");
 }
 
 void test_leave() {
@@ -163,14 +176,18 @@ void test_leave() {
     bench.run(kPeriod);
     check(kept && bench.maintenance.restart_required(bench.now), "3 s途絶えたら再起動する");
 
-    Bench other;
+    Bench other;  // 指令で動かしてから、整備モードに入る
+    other.commanded = true;
+    other.run(1'000'000);
+    other.commanded = false;
+    other.run(400'000);
+    RetainedState state;
+    check(other.retained.open(state) && state.position_valid == 1, "整備に入る前は、位置を残す");
     check(other.ask("maint_enter") == "ok" && other.ask("maint_exit") == "ok" &&
               !other.maintenance.restart_required(other.now),
           "終わりの要求には、応答を送る間を置く");
     other.run(200'000);
     check(other.maintenance.restart_required(other.now), "その後に再起動する");
-
-    RetainedState state;
     check(!other.retained.open(state) || state.position_valid == 0,
           "整備の間に止まっても、前の位置を次の起動で使わない");
 }

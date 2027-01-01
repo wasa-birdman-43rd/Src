@@ -32,7 +32,6 @@ const char* Maintenance::handle(const MaintenanceRequest& request, TimeUs now) {
     deadline_ = now + (request.command == MaintenanceCommand::kExit ? kExitDelayUs : kKeepAliveUs);
     bool moved = true;
     switch (request.command) {
-        case MaintenanceCommand::kEnter:
         case MaintenanceCommand::kKeep:
         case MaintenanceCommand::kExit:
             break;
@@ -42,6 +41,7 @@ const char* Maintenance::handle(const MaintenanceRequest& request, TimeUs now) {
         case MaintenanceCommand::kJogElevator:
             moved = steering_.jog(kElevator, request.target);
             break;
+        case MaintenanceCommand::kEnter:  // 入り直したときも、動いている舵を止める
         case MaintenanceCommand::kJogStop:
             steering_.stop_jog();
             break;

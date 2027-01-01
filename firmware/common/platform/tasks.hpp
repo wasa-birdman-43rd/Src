@@ -5,7 +5,6 @@
 #pragma once
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 
 #include "board/external_watchdog.hpp"
@@ -39,12 +38,28 @@ inline bool restarted_by_fault() {
 // 周期に入る前の準備も見張るので、kTaskWatchdogMsより長い待ちは、workの中で少しずつ進める。
 class Task {
   public:
-    void start(const char* name, TaskFunction_t function, void* argument, int priority) {
-        function_ = function;
-        argument_ = argument;
-        handle_ = xTaskCreateStaticPinnedToCore(enter, name, kStackBytes, this, priority, stack_,
-                                                &control_, kSteeringCore);
+    void start(const char* name, TaskFunction_t function, int priority) {
+        handle_ = xTaskCreateStaticPinnedToCore(function, name, kStackBytes, nullptr, priority,
+                                                stack_, &control_, kSteeringCore);
+        watched_ = esp_task_wdt_add(handle_) == ESP_OK;
     }
+
+    // このタスクの中で呼び、周期ごとにworkを呼ぶループにする。戻らない。
+    // 1周の仕事を終えたときだけ、内蔵WDTへ報告し、count() を進める。
+    template <typename Work>
+    [[noreturn]] void run_periodic(std::uint32_t period_ms, Work work) {
+        TickType_t woke_at = xTaskGetTickCount();
+        while (true) {
+            work(core::TimeUs{esp_timer_get_time()});
+            if (watched_) esp_task_wdt_reset();  // 見張りに入れば失敗しない
+            count_.fetch_add(1, std::memory_order_relaxed);
+            // 遅れたときは、遅れた回数だけ続けて動かすことはせず、今から数え直す。
+            if (!xTaskDelayUntil(&woke_at, pdMS_TO_TICKS(period_ms))) woke_at = xTaskGetTickCount();
+        }
+    }
+
+    // 1周の仕事を終えた回数
+    std::uint32_t count() const { return count_.load(std::memory_order_relaxed); }
 
     // これまでで最も少なかった、スタックの空き [バイト]
     std::uint32_t stack_free() const { return uxTaskGetStackHighWaterMark(handle_); }
@@ -53,42 +68,18 @@ class Task {
     bool watched() const { return watched_; }
 
   private:
-    static void enter(void* self) {
-        auto* task = static_cast<Task*>(self);
-        task->watched_ = esp_task_wdt_add(nullptr) == ESP_OK;
-        task->function_(task->argument_);
-    }
-
-    TaskFunction_t function_ = nullptr;
-    void* argument_ = nullptr;
     TaskHandle_t handle_ = nullptr;
     std::atomic<bool> watched_ = false;
+    std::atomic<std::uint32_t> count_ = 0;
     StaticTask_t control_ = {};
     StackType_t stack_[kStackBytes] = {};
 };
 
-// 今のタスクを、周期ごとにworkを呼ぶループにする。戻らない。
-// 1周の仕事を終えたときだけ、内蔵WDTへ報告し、beat（外部WDTの条件にする数）を進める。
-template <typename Work>
-[[noreturn]] void run_periodic(std::uint32_t period_ms, std::atomic<std::uint32_t>* beat,
-                               Work work) {
-    TickType_t woke_at = xTaskGetTickCount();
-    while (true) {
-        work(core::TimeUs{esp_timer_get_time()});
-        esp_task_wdt_reset();  // 見張りに入っていなければ失敗する。watched() で分かる
-        if (beat) beat->fetch_add(1, std::memory_order_relaxed);
-        // 遅れたときは、遅れた回数だけ続けて動かすことはせず、今から数え直す。
-        if (!xTaskDelayUntil(&woke_at, pdMS_TO_TICKS(period_ms))) woke_at = xTaskGetTickCount();
-    }
-}
-
-// 異常監視タスク。引数には、見張るタスクの Beats を渡す。
-template <std::size_t N>
-void monitor_task(void* beats) {
-    board::ExternalWatchdog<N> external;
-    run_periodic(kMonitorPeriodMs, nullptr, [&](core::TimeUs) {
-        external.update(*static_cast<const board::Beats<N>*>(beats));
-    });
+// 異常監視タスクのループ。tasksは、外部WDTの条件にするタスク。
+template <typename... Tasks>
+[[noreturn]] void run_monitor(Task& self, const Tasks&... tasks) {
+    board::ExternalWatchdog<sizeof...(tasks)> external;
+    self.run_periodic(kMonitorPeriodMs, [&](core::TimeUs) { external.update({tasks.count()...}); });
 }
 
 // 内蔵のタスクWDTを始める。見張るのは Task で始めたタスクだけで、アイドルタスクは含めない。

@@ -198,6 +198,14 @@ void test_normal_and_timeout() {
     check(tail.both(AxisPhase::kNormal) && at(world, 7500, 7740) && tail.moved_gently(),
           "電源投入の後、変化率を制限して指令に追いつく");
 
+    World outside;  // 整備モードで、上下限の外へ動かした後
+    outside.servo[0] = 5000;
+    outside.servo[1] = 11000;
+    Tail from_outside(outside, false);
+    from_outside.run(cockpit, 2'000'000);
+    check(at(outside, 7500, 7740) && from_outside.moved_gently(),
+          "上下限の外から始まっても、変化率を制限して中へ戻る");
+
     cockpit.stick.stick[kRudder] = 10000;
     cockpit.stick.stick[kElevator] = -10000;
     tail.run(cockpit, 2 * kPeriod);
