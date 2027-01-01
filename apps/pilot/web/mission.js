@@ -17,7 +17,8 @@
   const PLAN = {
     clock: 7.5, // 発進の準備を始める時刻 [時]
     out: 278, // 西へ向かう向き [度]
-    far: 5000, // 発進位置からパイロンまで [m]
+    far: 5000, // 発進位置から、回るパイロンまで [m]
+    other: [320, 6000], // もう1つのパイロンの向き [度] と距離 [m]。このフライトでは行かない
     round: 110, // パイロンを回るときに目ざす半径 [m]。左へ回る。風に流されて、外へふくらむ
     wait: 8, // 走り出すまで [s]
     run: 2.8, // 走る時間 [s]
@@ -63,7 +64,8 @@
       const base = toXY(this.site.venue.base);
       Object.assign(this, { scene: { key, name: '', at: 0 }, t: 0, seq: 0, turn: 0, marks: 0, done: false, before: [], helm: 0, lift: 0, climb: 0, rate: 0, pull: 0, from: 0 });
       Object.assign(this, { base, pylon: Core.move(base, PLAN.out, PLAN.far), p: base, psi: PLAN.out, track: PLAN.out, speed: 0, gs: 0, alt: 0.5, power: 0, left: PLAN.reserve, spent: 0, bank: 0, air: null, nose: 0, gear: 'wait', events: {} });
-      this.pins = [{ name: 'パイロン', at: this.pylon }];
+      // 会場の設定でパイロンの位置を替えても、この架空のフライトでは、回る点を出す
+      this.pins = [this.pylon, Core.move(base, ...PLAN.other)].map((at, i) => ({ name: `パイロン${i + 1}`, at }));
       // ボートは、発進の邪魔にならない横で待つ
       this.boat = Core.move(Core.move(base, PLAN.out, 110), PLAN.out + 90, 45);
       this.boatV = [0, 0];

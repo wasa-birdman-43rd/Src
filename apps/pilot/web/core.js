@@ -630,7 +630,18 @@
   // 3文字までに収める。10以上は小数を出さない。
   const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
 
-  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, STEER, LEAN, Lean, Slow, Sink, Log, range, Reception, Trail, cover, Zone, notice, Steady, fix, sided, rudderWord, elevatorWord, fmtShort };
+  // 画面の中の点aから点bへ引いた線が、枠 [左, 上, 右, 下] から出る所。aが枠の外か、2点が重なるときはnull
+  function edge(a, b, [x0, y0, x1, y1]) {
+    const d = [b[0] - a[0], b[1] - a[1]];
+    const far = Math.hypot(...d);
+    if (!far || a[0] < x0 || a[0] > x1 || a[1] < y0 || a[1] > y1) return null;
+    const t = Math.min(d[0] > 0 ? (x1 - a[0]) / d[0] : d[0] < 0 ? (x0 - a[0]) / d[0] : Infinity, d[1] > 0 ? (y1 - a[1]) / d[1] : d[1] < 0 ? (y0 - a[1]) / d[1] : Infinity);
+    return { at: [a[0] + d[0] * t, a[1] + d[1] * t], dir: [d[0] / far, d[1] / far], far: far * t };
+  }
+  // 目印までの距離。1 km未満は50 mごとにする
+  const away = (d) => (d < 975 ? `${Math.round(d / 50) * 50} m` : `${(d / 1000).toFixed(1)} km`);
+
+  const Core = { num, norm360, makeProj, dist, bearing, move, edge, away, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, STEER, LEAN, Lean, Slow, Sink, Log, range, Reception, Trail, cover, Zone, notice, Steady, fix, sided, rudderWord, elevatorWord, fmtShort };
   if (typeof module === 'object' && module.exports) module.exports = Core;
   else root.Core = Core;
 })(typeof self === 'object' ? self : this);

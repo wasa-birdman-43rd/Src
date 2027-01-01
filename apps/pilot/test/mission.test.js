@@ -5,7 +5,7 @@ const Core = require('../web/core.js');
 const Venues = require('../web/venues.js');
 const Lake = require('../web/lake.js');
 const { Mesh, Forecast } = require('../web/mesh.js');
-const { missions } = require('../web/mission.js');
+const { missions, makeDemo } = require('../web/mission.js');
 const { Session } = require('../web/session.js');
 
 const site = new Core.Site(Venues.biwa, Lake);
@@ -19,6 +19,15 @@ const fly = (key, more, each = () => {}) => {
   }
   return s;
 };
+
+test('想定フライトのパイロンは、会場の仮の点と同じ場所にある', () => {
+  const pins = makeDemo(site, 'plan').pins;
+  assert.equal(pins.length, site.venue.pylons.length);
+  site.venue.pylons.forEach((k, i) => {
+    assert.equal(pins[i].name, k.name);
+    assert.ok(Core.dist(pins[i].at, site.proj.toXY(k)) < 2);
+  });
+});
 
 test('想定：西へ出て、左へパイロンを回り、疲れて、帰る途中で着水する', () => {
   const words = [];

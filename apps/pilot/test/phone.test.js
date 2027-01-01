@@ -161,3 +161,12 @@ test('スマホ：前に測った古い位置は使わない。時計がずれ�
   assert.equal(out[1].v.pos, null);
   assert.ok(out.slice(3).every((k) => k.v.pos));
 });
+
+test('傾きが分からないときに「今を水平にする」を押しても、前に合わせた水平を残す', () => {
+  const p = new Phone(biwa);
+  p.tilt(4);
+  p.level();
+  p.tilt(null);
+  p.level();
+  assert.equal(p.zero, 4);
+});

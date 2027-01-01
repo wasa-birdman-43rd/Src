@@ -7,6 +7,13 @@
   };
 
   const AHEAD = 300; // 「そば」で区域の知らせが出ている間に、自機から前へ見せる距離 [m]【仮】
+  // 画面の外の島は、far [m] までの、近い順にmost個だけ方向を出す。縁から文字の大きさのback倍より内へ寄せないと入らないものは、
+  // 島がそこにあるように見えるので出さない【仮】
+  const ISLES = { far: 10000, most: 2, back: 27 };
+  // 文字の並びの、およその幅。字の大きさを1とする
+  const spread = (text) => [...text].reduce((n, c) => n + (c < '\u0100' ? 0.6 : 1), 0);
+  // 四角 [左, 上, 右, 下] が、どれかと重なるか
+  const hits = (list, x0, y0, x1, y1) => list.some((t) => x1 > t[0] && x0 < t[2] && y1 > t[1] && y0 < t[3]);
 
   class MapView {
     constructor(canvas) {
@@ -18,12 +25,14 @@
       this.site = site;
       this.field = field;
       this.view = null;
+      this.sides = {}; // 画面の外の目印の名前を、三角のどちら側に置いたか
       const toXY = site.proj.toXY;
       const a = toXY(site.venue.all.sw);
       const b = toXY(site.venue.all.ne);
       this.all = { x0: a[0], y0: a[1], x1: b[0], y1: b[1] };
       this.wet = new Map(); // 予報の格子の点が、湖の上か
       this.marks = site.venue.landmarks.map((m) => ({ name: m.name, size: m.size, at: toXY(m) }));
+      this.pylons = site.venue.pylons.map((m) => ({ name: m.name, at: toXY(m) }));
       if (!site.shore) return;
       this.lake = new Path2D();
       for (const r of site.shore.rings) {
@@ -80,8 +89,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、nearは区域の縁を太くして近いことを知らせるか、smoothは範囲をなめらかに変えるか、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、tallは地図の縦に最低限入れる距離 [m]、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, near, smooth, wind, mesh, chaser, ahead, pins, alert, cover = 0, tall: least = 0, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは会場のパイロンの代わりに出す目印、insideは禁止区域の中か、nearは区域の縁を太くして近いことを知らせるか、smoothは範囲をなめらかに変えるか、alertは区域の知らせに合わせて範囲を変えるか、busyは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、tallは地図の縦に最低限入れる距離 [m]、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, near, smooth, wind, mesh, chaser, ahead, pins, alert, busy, cover = 0, tall: least = 0, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -137,7 +146,13 @@
       else this.drawField(world, screen, s, w, h);
 
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
-      const taken = [[w - u * 18, 0, w, u * 16], [0, under, u * 38, under + u * 12]];
+      const taken = [[w - u * 18, 0, w, u * 16], [0, under, u * 6 + Math.max(u * 14, this.ruler(s, h) * s), under + u * 12]];
+      // パイロンの札。「全体」では、地図の中の名前に距離を添えるので出さない
+      const gates = pins?.length ? pins : this.pylons;
+      const lift = Math.max(under + u * 13, cover + u * 1.5); // 知らせの帯の下になる分は下げる。距離の目安は帯に隠れる
+      const card = !all && look.aim !== '0' && gates.length ? [u * 2, lift, u * 39, lift + u * (1 + 11.5 * gates.length)] : null;
+      if (card) taken.push(card);
+      const behind = ([x, y]) => !!card && x > card[0] && x < card[2] && y > card[1] && y < card[3];
       if (look.wind === '1') taken.push([w - u * 25, u * 14, w, u * 50]);
       // 地図を引いて矢印が重なるときは、1つおき、2つおきに間引く
       const skip = Math.max(1, Math.ceil((u * 6.5) / (s * 5560)));
@@ -156,17 +171,34 @@
       const named = (x, y, name) => taken.push([x - name.length * u * 2.3, y - u * 2.3, x + name.length * u * 2.3, y + u * 2.3]);
       for (const k of this.marks) {
         const q = at(k.at);
+        if (q[1] > h - u * 13) continue; // 下の札に隠れる。方向として出す
         const drop = (k.size + (this.site.venue.zone?.shore || 0)) * s + u * 3.5; // 島と区域が隠れないように、名前を下へ離す
         if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) {
-          const y = q[1] + (drop < u * 16 ? drop : 0);
-          this.label(k.name, q[0], y, u * 4.6, 'center', w);
-          named(q[0], y, k.name);
+          const half = k.name.length * u * 2.3;
+          let [x, y] = [q[0], q[1] + (drop < u * 16 ? drop : 0)];
+          if (behind(q)) {
+            // パイロンの札の裏にある島。札の右に名前を出し、三角で札の裏を指す
+            [x, y] = [card[2] + half + u * 6, Math.max(card[1] + u * 2.5, Math.min(card[3] - u * 2.5, q[1]))];
+            g.save();
+            g.translate(card[2] + u, y);
+            g.rotate(-90 * RAD);
+            this.spike(0, u * 4, u * 1.6);
+            g.restore();
+          } else if (card && hits([card], x - half, y - u * 2.3, x + half, y + u * 2.3)) x = card[2] + half + u * 1.5;
+          this.label(k.name, x, y, u * 4.6, 'center', w);
+          named(x, y, k.name);
         }
       }
 
-      // 想定フライトの目印。ひし形で示す
-      for (const k of pins || []) {
+      // パイロン。ひし形で示す
+      const hidden = cover; // 知らせの帯の下になる所
+      const seen = ([x, y]) => x > 0 && x < w && y > hidden && y < h - u * 13;
+      const own = pos && at(pos);
+      const around = ([x, y], k) => [x - u * k, y - u * k, x + u * k, y + u * k];
+      const me = own ? around(own, 7) : [-1, -1, -1, -1];
+      for (const k of gates) {
         const q = at(k.at);
+        if (!seen(q)) continue;
         g.fillStyle = c.ink;
         g.strokeStyle = c.halo;
         g.lineWidth = u * 0.8;
@@ -175,17 +207,33 @@
         g.closePath();
         g.stroke();
         g.fill();
-        if (q[0] > 0 && q[0] < w && q[1] > 0 && q[1] < h) {
-          this.label(k.name, q[0], q[1] - u * 6, u * 4.6, 'center', w);
-          named(q[0], q[1] - u * 6, k.name);
-        }
+        const name = all && pos ? `${k.name} ${Core.away(Core.dist(pos, k.at))}` : k.name; // ほかでは、距離は札に出す
+        const half = [spread(name) * u * 2.3 + u, u * 2.6];
+        const beside = half[0] + u * 4;
+        // 上、下、右、左の順に、空いている所へ置く
+        const spots = [-6, 6, 10, 0].flatMap((dy) => (dy ? [[0, dy * u]] : [[beside, 0], [-beside, 0]])).map(([dx, dy]) => [Math.max(half[0], Math.min(w - half[0], q[0] + dx)), q[1] + dy]).filter(([, y]) => y - half[1] > hidden && y + half[1] < h);
+        const [x, y] = spots.find(([x, y]) => !hits([...taken, me], x - half[0], y - half[1], x + half[0], y + half[1])) || spots[0] || q;
+        this.label(name, x, y, u * 4.6);
+        taken.push([x - half[0], y - half[1], x + half[0], y + half[1]], around(q, 3));
       }
 
       // 軌跡
-      const own = pos && at(pos);
       this.drawTrail(parts, at, own, all ? -Infinity : now - 120, all ? 1.6 : 2.4); // 全体では、全部を同じ濃さで出す
 
       if (this.base && this.site.shore) this.drawBase(at(this.base), (this.site.venue.base.dir - turn) * RAD, all ? 0.6 : 0.9, w, h, taken);
+
+      // 画面の外の島の方向。位置が分からないときは、方向も分からないので出さない。区域の知らせの間は、そちらを見てもらうために出さない
+      if (own && look.aim !== '0' && !busy) {
+        taken.push(me);
+        if (chaser) taken.push(around(at(chaser), 9));
+        const box = [u * 1.5, hidden + u * 1.5, w - u * 1.5, h - u * 13.5];
+        this.marks
+          .map((k) => ({ ...k, q: at(k.at), far: Core.dist(pos, k.at) }))
+          .filter((k) => k.far < ISLES.far && !seen(k.q))
+          .sort((a, b) => a.far - b.far)
+          .slice(0, ISLES.most)
+          .forEach((k) => this.drawAim(own, k, box, taken));
+      }
 
       if (own && ahead && Core.dist(own, at(ahead.at)) > u * 9) this.drawAhead(own, at(ahead.at)); // 短いと、自機に隠れる
       if (own) this.me(own[0], own[1], ((dir ?? 0) - turn) * RAD, u * (all ? 4.4 : 5.5), dir !== null);
@@ -201,6 +249,7 @@
       }
       this.drawNorth(w - u * 10, (smooth ? cover : 0) + u * 10, -turn * RAD);
       this.drawScale(s, h, under);
+      if (card) this.drawGates(card, gates, pos, turn);
       if (look.wind === '1') this.drawWind(w - u * 11, u * 31, wind, turn);
     }
 
@@ -293,6 +342,87 @@
         if (!best || bad < best.bad) best = { bad, px, py };
       }
       this.label(this.site.venue.base.name, best.px, best.py, size);
+      taken.push([best.px - half[0], best.py - half[1], best.px + half[0], best.py + half[1]], [x - u * 9, y - u * 9, x + u * 9, y + u * 9]);
+    }
+
+    // パイロンの札。画面の中にあるかに関わらず、全部のパイロンの方向と距離を、決まった場所に出す。
+    // 三角は、地図の上で、自機から見たパイロンの方向を指す。位置が分からないときは「—」にする
+    drawGates([x0, y0, x1, y1], gates, pos, turn) {
+      const g = this.g;
+      const { u } = this;
+      g.fillStyle = this.c.halo;
+      g.strokeStyle = this.c.ink;
+      g.lineWidth = u * 0.4;
+      g.fillRect(x0, y0, x1 - x0, y1 - y0);
+      g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      gates.forEach((k, i) => {
+        const y = y0 + u * (0.5 + 11.5 * i);
+        if (pos) {
+          g.save();
+          g.translate(x0 + u * 6.2, y + u * 5.9);
+          g.rotate((Core.bearing(pos, k.at) - turn) * RAD);
+          this.spike(-u * 4.4, u * 8.4, u * 2.7);
+          g.restore();
+        }
+        this.label(k.name, x0 + u * 12.4, y + u * 3, u * 4.2, 'left');
+        this.label(pos ? Core.away(Core.dist(pos, k.at)) : '—', x0 + u * 12.4, y + u * 8.2, u * 6.2, 'left');
+      });
+    }
+
+    // 画面の外にある島の方向。自機から島へ引いた線の上の、画面の縁に三角を置き、名前と距離を添える。
+    // 北の印などと重なるときは、線に沿って内へ寄せる。横へずらすと、方向が違って見えるため。
+    drawAim(own, { name, q, far }, box, taken) {
+      const g = this.g;
+      const { u } = this;
+      const end = Core.edge(own, q, box);
+      if (!end) return;
+      const [dx, dy] = end.dir;
+      const size = u * 4.6;
+      const words = [name, Core.away(far)];
+      const half = [(Math.max(...words.map(spread)) * size) / 2 + u * 0.8, size * 1.12];
+      const wide = size * 0.4; // 三角の長さは字の大きさと同じ、幅はその0.8倍
+      const r = [(Math.abs(dx) * size) / 2 + Math.abs(dy) * wide, (Math.abs(dy) * size) / 2 + Math.abs(dx) * wide];
+      // 名前は、三角の手前か、右、左、上、下に置く。前に置いた側が空いていれば、そのままにする。行き来して読みにくくなるため
+      const gap = half[0] * Math.abs(dx) + half[1] * Math.abs(dy) + size / 2 + u;
+      const [ax, ay] = [half[0] + r[0] + u, half[1] + r[1] + u * 0.5];
+      const sides = [[-dx * gap, -dy * gap], [ax, 0], [-ax, 0], [0, -ay], [0, ay]].map((by, i) => ({ by, i }));
+      if (this.sides[name]) sides.unshift(...sides.splice(this.sides[name], 1));
+      for (let back = 0; back < ISLES.back * u && end.far - back > u * 9; back += u * 2) {
+        const mid = [end.at[0] - dx * (back + size / 2), end.at[1] - dy * (back + size / 2)];
+        const mark = [mid[0] - r[0], mid[1] - r[1], mid[0] + r[0], mid[1] + r[1]];
+        if (hits(taken, ...mark)) continue;
+        for (const { by, i } of sides) {
+          const x = Math.max(box[0] + half[0], Math.min(box[2] - half[0], mid[0] + by[0]));
+          const y = Math.max(box[1] + half[1], Math.min(box[3] - half[1], mid[1] + by[1]));
+          const area = [x - half[0], y - half[1], x + half[0], y + half[1]];
+          if (hits([...taken, mark], ...area)) continue;
+          this.sides[name] = i;
+          taken.push(area, mark);
+          g.save();
+          g.translate(...mid);
+          g.rotate(Math.atan2(dx, -dy));
+          this.spike(-size / 2, size, wide);
+          g.restore();
+          this.label(words[0], x, y - size * 0.56, size);
+          this.label(words[1], x, y + size * 0.56, size);
+          return;
+        }
+      }
+    }
+
+    // 上を指す細い三角。正三角形に近いと、どの角が先か分からないので、細長くする
+    spike(y, long, wide) {
+      const g = this.g;
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(wide, y + long);
+      g.lineTo(-wide, y + long);
+      g.closePath();
+      g.lineWidth = this.u * 1.2;
+      g.strokeStyle = this.c.halo;
+      g.stroke();
+      g.fillStyle = this.c.ink;
+      g.fill();
     }
 
     // 軌跡。sinceより前に通った分は、細く薄い線にする。来た道を戻るときに、どちらが今の跡か分かるように。
@@ -395,16 +525,7 @@
       g.save();
       g.translate(x, y);
       g.rotate(a);
-      g.beginPath();
-      g.moveTo(0, -u * 8.6);
-      g.lineTo(u * 2.4, -u * 4.8);
-      g.lineTo(-u * 2.4, -u * 4.8);
-      g.closePath();
-      g.lineWidth = u * 1.2;
-      g.strokeStyle = this.c.halo;
-      g.stroke();
-      g.fillStyle = this.c.ink;
-      g.fill();
+      this.spike(-u * 9.2, u * 5.6, u * 1.9);
       g.restore();
       this.label('北', x, y, u * 4.6);
     }
@@ -509,12 +630,16 @@
       this.label(String(n), x + Math.cos(a) * k * u * 3.6, y + Math.sin(a) * k * u * 3.6, u * 4.2, 'center', 0, this.c.mesh);
     }
 
-    // 距離の目安。画面の高さの3割に収まる、切りのよい長さにする。
+    // 距離の目安の長さ [m]。画面の高さの3割に収まる、切りのよい長さにする
+    ruler(s, h) {
+      const max = Math.min(h * 0.3, this.u * 32) / s;
+      return [5000, 2000, 1000, 500, 200, 100, 50, 20, 10].find((d) => d <= max) || 10;
+    }
+
     drawScale(s, h, top = 0) {
       const g = this.g;
       const u = this.u;
-      const max = Math.min((h * 0.3) / s, (u * 32) / s);
-      const len = [5000, 2000, 1000, 500, 200, 100, 50, 20, 10].find((d) => d <= max) || 10;
+      const len = this.ruler(s, h);
       const x = u * 4;
       const y = top + u * 5;
       const line = () => {

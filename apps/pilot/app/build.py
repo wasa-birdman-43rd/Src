@@ -54,11 +54,15 @@ def prepare(private):
     shutil.copytree(WEB, BUILD / "www", ignore=shutil.ignore_patterns("private.js"))
     if private:
         shutil.copy(private, BUILD / "www" / "private.js")
+    shutil.copy(HERE / "old-webview.html", BUILD / "www")
     package = PACKAGE + (".team" if private else "")
     config = {
         "appId": package,
         "appName": "鳥人間表示（班内用）" if private else "鳥人間表示",
         "webDir": "www",
+        # 画面は108より古いWebViewでは動かない（style.cssのdvhが一番新しい）。古い端末では、更新の案内を出す
+        "android": {"minWebViewVersion": 108},
+        "server": {"errorPath": "old-webview.html"},
         "plugins": {"SystemBars": {"hidden": True, "initialViewportFitValueHint": "cover"}},
     }
     (BUILD / "capacitor.config.json").write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")

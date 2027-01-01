@@ -163,7 +163,8 @@
       near: at === 'near' && look.warn === 'ahead',
       smooth: lead,
       alert: tone === 'toward',
-      cover: lead && stage.dataset.notice ? u * 22.6 : 0,
+      busy: ['toward', 'near', 'warning'].includes(say?.tone),
+      cover: !stage.dataset.notice ? 0 : lead ? u * 22.6 : Math.max(0, $('notice').getBoundingClientRect().bottom - $('canvas').getBoundingClientRect().top),
       tall: tone === 'warning' ? Math.min(5000, -4 * session.zone.clear) : 0,
       look: { ...look, range },
     });

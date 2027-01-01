@@ -408,3 +408,24 @@ test('束に分けた計算が、全部の線分を調べた結果と一致す�
   assert.ok(water > 100);
   for (const m of Venues.biwa.landmarks) assert.ok(shore.signed(site.proj.toXY(m)) < 15, `${m.name}は陸か、そのすぐ横`);
 });
+
+test('画面の外の目印：自機から引いた線が、枠から出る所を返す', () => {
+  const box = [0, 10, 100, 60];
+  const near = (a, b) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 1e-9, `${a} ${b}`));
+  near(Core.edge([50, 40], [50, -500], box).at, [50, 10]); // 真上
+  near(Core.edge([50, 40], [900, 40], box).at, [100, 40]); // 真右
+  const e = Core.edge([50, 40], [250, 140], box); // 右下。下の縁に先に当たる
+  near(e.at, [90, 60]);
+  near(e.dir, [2 / Math.sqrt(5), 1 / Math.sqrt(5)]);
+  near([e.far], [Math.hypot(40, 20)]);
+  assert.equal(Core.edge([50, 40], [50, 40], box), null); // 同じ点では、向きが決まらない
+  assert.equal(Core.edge([50, 5], [50, 90], box), null); // 自機が枠の外
+});
+
+test('目印までの距離の書き方：1 km未満は50 mごと、1 kmからは0.1 kmごと', () => {
+  assert.deepEqual([0, 20, 149, 974, 976, 3340, 12345].map(Core.away), ['0 m', '0 m', '150 m', '950 m', '1.0 km', '3.3 km', '12.3 km']);
+});
+
+test('パイロンは、水の上で、禁止区域の外にある', () => {
+  for (const k of Venues.biwa.pylons) assert.ok(shore.signed(site.proj.toXY(k)) > Venues.biwa.zone.shore + 200, k.name);
+});

@@ -111,7 +111,7 @@
 
     // 今の傾きを水平とする。取付けの傾きを除くため
     level() {
-      this.zero = this.leaning ?? 0;
+      if (num(this.leaning)) this.zero = this.leaning;
     }
 
     mark() {
@@ -155,7 +155,8 @@
       this.level = level;
       this.lean = (e) => {
         const roll = rollOf(e.beta, e.gamma, screen.orientation?.angle ?? 0);
-        if (roll !== null) this.leanAt = Date.now();
+        if (roll !== null) this.leans = true;
+        this.roll = roll; // 会場を替えても、次に傾きが変わるまで届かないので、残しておく
         this.demo?.tilt(roll);
       };
       document.addEventListener('visibilitychange', () => this.on && this.awake());
@@ -165,7 +166,9 @@
     async start() {
       this.on = true;
       this.trouble = '';
-      this.leanAt = Date.now();
+      this.roll = null;
+      this.leans = false; // 傾きが1度でも届いたか。傾きが変わらない間は届かないので、途切れたかどうかは分からない
+      this.startAt = Date.now();
       this.rate.value = '5'; // 歩く速さ（約1.4 m/s）が、飛ぶ速さ（約7 m/s）になる
       // iPhoneでは、ボタンを押したときに許可を求める決まりがある
       const ask = self.DeviceOrientationEvent?.requestPermission?.().catch(() => '');
@@ -207,6 +210,7 @@
     make(site) {
       this.demo = new Phone(site);
       this.demo.zero = this.zero;
+      this.demo.tilt(this.roll);
       return this.demo;
     }
 
@@ -234,7 +238,7 @@
       if (this.trouble) from = this.trouble;
       else if (d?.acc > limit) from = `位置の誤差が大きい（約${d.acc < 1000 ? `${Math.round(d.acc)} m` : `${(d.acc / 1000).toFixed(1)} km`}）`;
       else if (!d?.count) from = '位置を待っている';
-      return [from, `高度と回転は偽${Date.now() - this.leanAt > 3000 ? '・傾きが使えない' : ''}`];
+      return [from, `高度と回転は偽${!this.leans && Date.now() - this.startAt > 3000 ? '・傾きが使えない' : ''}`];
     }
   }
 

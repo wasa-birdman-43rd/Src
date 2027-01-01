@@ -9,12 +9,13 @@
     { key: 'alt', name: '高度', list: [['1', '出す'], ['0', '消す']] },
     { key: 'rpm', name: '回転数', list: [['1', '出す'], ['0', '消す']] },
     { key: 'wind', name: '風', list: [['1', '出す'], ['0', '消す']] },
+    { key: 'aim', name: 'パイロンと島', list: [['1', '方向を出す'], ['0', '消す']] }, // パイロンの札と、画面の外の島の方向
     { key: 'lean', name: '傾きのバー', list: [['1', '出す'], ['0', '消す']] },
     { key: 'warn', name: '区域の知らせ', list: [['early', '近いとき'], ['ahead', '向かうとき'], ['inside', '中だけ']] },
     { key: 'slow', name: '「遅い」', list: [['0', '出さない'], ['1', '仮の境目で出す']] },
     { key: 'voice', name: '区域の声', list: [['0', '切'], ['1', '入']] },
   ];
-  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '1', lean: '1', warn: 'early', slow: '0', voice: '0' };
+  const base = { layout: 'map', range: 'wide', up: 'track', trail: 'all', color: 'light', alt: '1', rpm: '1', wind: '1', aim: '1', lean: '1', warn: 'early', slow: '0', voice: '0' };
   const APART = ['slow', 'voice']; // 見た目の案に含めない設定
   const PLANS = [
     { key: '1', name: '地図', about: '地図を大きくし、進む向きを上にする', set: {} },
