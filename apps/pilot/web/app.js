@@ -4,11 +4,13 @@
   const sites = { biwa: new Core.Site(Venues.biwa, Lake), fujikawa: new Core.Site(Venues.fujikawa) };
   const map = new MapView($('canvas'));
   const steady = { speed: new Core.Steady(), alt: new Core.Steady(), rpm: new Core.Steady() };
+  const trial = new PhoneTrial({ button: $('phone'), level: $('level'), rate: $('rate'), changed: () => restart() });
   let session;
   let from = null; // 速度をどちらで測ったか
 
   // ---- 設定 ----
-  const KEY = 'pilot-look';
+  const KEY = 'pilot-look-2'; // 初めに出す案を変えたときは、番号を進める。前の版で残った設定に隠れないように
+  const lead = () => (look.warn === 'ahead' ? sites[$('venue').value].venue.zone?.early : undefined);
   const load = () => {
     try {
       return JSON.parse(localStorage.getItem(KEY));
@@ -27,12 +29,13 @@
     }
     const stage = $('stage');
     for (const k of ['layout', 'color', 'alt', 'rpm', 'lean']) stage.dataset[k] = look[k];
+    session?.setLead(lead());
     const plan = Looks.planFor(look);
     for (const b of $('plans').children) b.setAttribute('aria-pressed', b.value === plan);
     $('about').textContent = plan ? Looks.PLANS.find((p) => p.key === plan).about : '設定を変えた画面';
     for (const { key, off } of Looks.SETTINGS) {
       for (const i of $(`set-${key}`).querySelectorAll('input')) {
-        i.disabled = !!off && off(look);
+        i.disabled = (!!off && off(look)) || (key === 'voice' && !canSpeak);
         i.checked = i.value === Looks.shown(look)[key];
       }
     }
@@ -46,7 +49,7 @@
         b.type = 'button';
         b.value = p.key;
         b.textContent = `案${p.key} ${p.name}`;
-        b.onclick = () => setLook({ ...Looks.planOf(p.key), warn: look.warn, voice: look.voice });
+        b.onclick = () => setLook({ ...Looks.planOf(p.key), slow: look.slow, voice: look.voice });
         return b;
       }),
     );
@@ -77,14 +80,24 @@
   }
 
   // ---- 声 ----
-  let said = -Infinity;
-  let spoken = '';
+  // Androidのアプリの中では、ブラウザの読み上げが使えないので、端末の読み上げを呼ぶ
+  const native = self.Capacitor?.isNativePlatform?.() && self.Capacitor.nativePromise;
+  const canSpeak = !!(native || self.speechSynthesis);
+  // 同じ知らせは1回だけ読む。「区域まで」は、残りが20 sになったときに、もう1回読む。
+  // くり返すと、本物の知らせまで聞き流すもとになり、ボートの声とも重なる。
+  const heard = {};
   function speak(say, real) {
-    const word = say && say.tone !== 'none' && look.voice === '1' ? say.voice || say.word : '';
-    if (word !== spoken) said = -Infinity; // 言葉が変わったら、すぐに読む
-    spoken = word;
-    if (!word || !self.speechSynthesis || real - said < 6) return;
-    said = real;
+    if (!say || say.tone === 'none') return;
+    const stages = [say.tone];
+    if (say.tone === 'toward' && session.last.ahead.sec <= 20) stages.push('toward20');
+    const fresh = stages.filter((k) => !(real - heard[k] < 10)).length; // 10 s消えていたら、新しい知らせとみなす
+    for (const k of stages) heard[k] = real;
+    if (!fresh || look.voice !== '1' || !canSpeak) return;
+    const word = say.voice || say.word;
+    if (native) {
+      native('TextToSpeech', 'speak', { text: word, lang: 'ja-JP', rate: 1, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).catch(() => {});
+      return;
+    }
     const s = new SpeechSynthesisUtterance(word);
     s.lang = 'ja-JP';
     speechSynthesis.cancel();
@@ -97,38 +110,58 @@
   };
 
   function render() {
-    const { v, at, ahead, dir, wind, lean } = session.last;
+    const { v, at, ahead, dir, wind, lean, slow, sink } = session.last;
     const t = v.now;
-    const say = (session.last.say = Core.notice(v, at, look.warn === 'early', ahead));
+    const say = (session.last.say = Core.notice(v, at, { early: true, ahead: 'ahead' }[look.warn] ?? false, ahead));
     const stage = $('stage');
+    const lead = look.layout === 'speed';
     stage.dataset.notice = say ? say.tone : '';
-    text($('notice'), say ? say.word : '');
+    const silent = !v.link ? (v.silence === Infinity ? (v.unreadable ? '形式が違う' : '受信待ち') : Math.floor(Math.min(999, v.silence))) : null;
+    // 「速度重視」には受信の欄が無いので、帯に出す
+    text($('notice'), !say ? '' : !lead || say.word !== '受信なし' ? say.word : typeof silent === 'number' ? `受信なし ${silent}秒` : silent);
 
     if (v.speedFrom !== from) steady.speed.push(null, t); // ピトー管と風車の値を、1つの平均に混ぜない
     from = v.speedFrom;
     text($('speed').querySelector('b'), Core.fmtShort(steady.speed.push(v.speed, t)));
     text($('alt').querySelector('b'), Core.fmtShort(steady.alt.push(v.alt, t)));
     const small = $('speed').querySelector('small');
-    text(small, v.speedDiffers ? '風車と差' : v.speedFrom || '');
+    const late = slow && look.slow === '1';
+    $('speed').dataset.state = lead && v.speedDiffers ? 'odd' : late ? 'slow' : '';
+    text($('speed').querySelector('span'), lead && v.speedDiffers ? '速度 不確か' : late ? '遅い' : '速度');
+    text(small, lead && (v.speedDiffers || v.speedFrom === 'ピトー管') ? '' : v.speedDiffers ? '風車と差' : v.speedFrom || '');
     small.className = v.speedDiffers || v.speedFrom === '風車' ? 'odd' : '';
+    $('alt').querySelector('i').hidden = !(lead && sink && !late); // 引く操作を誘わないように、「遅い」の間は出さない
     const rpm = steady.rpm.push(v.rpm, t);
     text($('rpm').querySelector('b'), rpm === null ? '—' : String(Math.round(rpm)));
     const rec = $('rec');
-    text(rec, !v.link ? (v.silence === Infinity ? (v.unreadable ? '形式が違う' : '受信待ち') : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
-    rec.classList.toggle('bad', !v.link || !v.recording);
+    text(rec, silent !== null ? (typeof silent === 'number' ? `途切れ ${silent} s` : silent) : trial.on ? '試験中' : v.recording ? '記録中' : '記録なし');
+    rec.classList.toggle('bad', !v.link || !(v.recording || trial.on));
+    text($('source'), trial.tag);
     if (!holding) text($('mark'), v.marks ? `印 ${v.marks}` : '印');
 
     const u = parseFloat(getComputedStyle($('unit')).width) / 10;
     const span = look.trail === 'all' ? Infinity : Number(look.trail);
-    map.draw({ now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, pins: session.demo.pins, ahead: look.warn === 'early' ? ahead : null, look, u });
-    showLean(lean);
+    // 「速度重視」は地図が小さいので、区域の知らせの間だけ、行き先が見えるように寄る
+    const alert = lead && look.range !== 'all' && ['toward', 'warning'].includes(say?.tone);
+    map.draw({
+      now: t, pos: v.pos, dir, last: session.seen, parts: session.trail.recent(t, span), inside: at === 'inside', wind, pins: session.demo.pins, u,
+      ahead: look.warn === 'inside' ? null : ahead,
+      near: at === 'near' && look.warn === 'ahead',
+      smooth: lead,
+      alert,
+      cover: alert ? u * 22 : 0,
+      look: alert ? { ...look, range: 'close' } : look,
+    });
+    showLean(lean, lead);
   }
 
   // 傾き。分からないときは、バーを灰色にする。水平と見分けるため。
-  function showLean(k) {
+  // 「速度重視」では、6度でいっぱいにする。ふつうの旋回の傾きは1〜3度で、10度では動きが小さすぎて見えない【仮】
+  function showLean(k, lead) {
     for (const [id, side] of [['leanL', -1], ['leanR', 1]]) {
       const el = $(id);
-      const x = k ? k.right * side : 0; // 正なら、その側が下がっている
+      const x = k ? (lead ? Math.max(-1, Math.min(1, k.roll / 6)) : k.right) * side : 0; // 正なら、その側が下がっている
+      el.classList.toggle('over', !!k?.over);
       el.dataset.level = k ? k.level : 'none';
       const bar = el.querySelector('i').style;
       bar.top = `${50 + Math.min(0, x) * 50}%`;
@@ -138,7 +171,8 @@
 
   function restart() {
     for (const k of Object.values(steady)) k.push(null, session.now);
-    session.restart($('scene').value);
+    session.restart(trial.on ? trial.make(session.site) : $('scene').value);
+    $('scene').disabled = trial.on;
   }
 
   const fillSelect = (el, list) => el.replaceChildren(...list.map((x) => new Option(x.name, x.key)));
@@ -148,10 +182,12 @@
     fillSelect($('scene'), [...(site.venue.type === 'lake' ? missions : []), ...scenesOf(site.venue.type)]);
     $('scene').value = scenesOf(site.venue.type)[0].key;
     session = new Session(site, $('scene').value);
+    session.setLead(lead());
     map.setSite(site, Field);
     text($('provisional'), site.venue.provisional);
     for (const k of Object.values(steady)) k.push(null, session.now); // 前の会場の値と混ぜない
     text($('credit'), Lake.credit);
+    if (trial.on) restart();
   }
 
   // ---- 操作 ----
@@ -196,11 +232,11 @@
   let ended = null;
   function loop(ms) {
     requestAnimationFrame(loop);
-    const dt = prev === null ? 0 : Math.min(0.5, (ms - prev) / 1000);
-    prev = ms;
-    acc += dt;
+    const real = Date.now(); // 画面が消えている間も進む時計
+    acc += prev === null ? 0 : Math.max(0, real - prev) / 1000;
+    prev = real;
     if (acc < 0.1) return; // 描くのは1秒に10回まで。スマホを熱くしないため。
-    session.step(Math.min(acc, 0.5) * Number($('rate').value));
+    session.step(trial.pace(acc));
     acc = 0;
     render();
     speak(session.last.say, ms / 1000);

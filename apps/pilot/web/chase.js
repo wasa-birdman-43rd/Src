@@ -8,6 +8,7 @@
   for (const k of ['rudder', 'elevator']) steady[k] = new Core.Steady();
   const plot = new PlotView($('plot'));
   const look = { view: 'map', span: 120, range: 'all', up: 'track', color: 'light', wind: '1', mesh: '1' };
+  const trial = new PhoneTrial({ button: $('phone'), level: $('level'), rate: $('rate'), changed: () => restart() });
   let session;
   const forecast = new Forecast();
   let from = null;
@@ -34,7 +35,7 @@
     const rpm = steady.rpm.push(v.rpm, t);
     num('rpm', rpm === null ? '—' : String(Math.round(rpm)));
     const small = $('speed').querySelector('small');
-    text(small, v.speedDiffers ? '差あり' : v.speedFrom === '風車' ? '風車' : '');
+    text(small, v.speedDiffers ? '差あり' : v.speedFrom === 'ピトー管' ? '' : v.speedFrom || '');
     small.className = 'odd';
     small.hidden = !small.textContent;
 
@@ -57,8 +58,9 @@
     text($('link'), `受信 ${reception ?? '—'}%`);
     $('link').classList.toggle('bad', reception !== null && reception < 80); // 【仮】
     const rec = $('rec');
-    text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
-    rec.classList.toggle('bad', !v.link || !v.recording);
+    text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : trial.on ? '試験中' : v.recording ? '記録中' : '記録なし');
+    rec.classList.toggle('bad', !v.link || !(v.recording || trial.on));
+    text($('source'), trial.tag);
     const roll = steady.roll.push(v.roll, t);
     num('lean', roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`);
     renderList(v, t);
@@ -183,7 +185,8 @@
   const fillSelect = (el, list) => el.replaceChildren(...list.map((x) => new Option(x.name, x.key)));
   function restart() {
     for (const k of Object.values(steady)) k.push(null, session.now);
-    session.restart($('scene').value);
+    session.restart(trial.on ? trial.make(session.site) : $('scene').value);
+    $('scene').disabled = trial.on;
     forecast.stage(session.demo.mesh, session.now);
     $('fetch').disabled = !!session.demo.mesh; // 想定フライトでは使わない
   }
@@ -197,6 +200,7 @@
     for (const k of Object.values(steady)) k.push(null, session.now); // 前の会場の値と混ぜない
     forecast.open(site.venue, session.now);
     $('fetch').disabled = false;
+    if (trial.on) restart();
   }
   $('venue').onchange = setVenue;
   $('scene').onchange = restart;
@@ -206,10 +210,11 @@
   let ended = null;
   function loop(ms) {
     requestAnimationFrame(loop);
-    acc += prev === null ? 0 : Math.min(0.5, (ms - prev) / 1000);
-    prev = ms;
+    const real = Date.now(); // 画面が消えている間も進む時計
+    acc += prev === null ? 0 : Math.max(0, real - prev) / 1000;
+    prev = real;
     if (acc < 0.1) return;
-    session.step(Math.min(acc, 0.5) * Number($('rate').value));
+    session.step(trial.pace(acc));
     acc = 0;
     render();
     if (session.demo.done && session.demo.speed < 0.5) ended ??= ms;

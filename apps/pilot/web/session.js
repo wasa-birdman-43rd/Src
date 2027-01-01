@@ -16,19 +16,22 @@
   class Session {
     constructor(site, scene) {
       this.site = site;
+      this.lead = undefined; // 区域に入る何秒前から知らせるか。無ければ会場の値
       this.now = 0; // 画面の時刻 [s]。早送りでは、この時刻も速く進める。
       this.restart(scene);
     }
 
     restart(scene) {
       const { site } = this;
-      const demo = (this.demo = makeDemo(site, scene));
-      this.store = new Core.Store(site);
+      const demo = (this.demo = typeof scene === 'object' ? scene : makeDemo(site, scene)); // スマホで試すときは、場面の代わりにPhoneを渡す
+      this.store = new Core.Store(demo.relax ? { proj: site.proj, venue: { ...site.venue, ...demo.relax } } : site);
       this.trail = new Core.Trail(site.venue.trail);
-      this.zone = new Core.Zone(site);
+      this.zone = new Core.Zone(site, this.lead);
       this.facing = new Core.Facing();
       this.wind = new Core.Wind();
       this.lean = new Core.Lean();
+      this.slow = new Core.Slow(site.venue.speed);
+      this.sink = new Core.Sink();
       this.reception = new Core.Reception();
       this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'windSpeed']);
       // 飛んだ道のり [m]。対地速度を足していく。途切れた間は、戻ったときに、まっすぐ飛んだとみなして足す
@@ -59,18 +62,27 @@
         }
         const v = this.store.read(now);
         this.trail.push(v.pos, v.posAt);
-        this.chaser = { ...this.demo.chaser(), at: now };
-        this.chaser.pos = this.site.proj.toXY(this.chaser);
+        const boat = this.demo.chaser();
+        this.chaser = { ...boat, at: now, pos: boat && this.site.proj.toXY(boat) };
         const dir = this.facing.read(v) ?? null;
         if (v.pos) this.seen = { pos: v.pos, dir: dir ?? this.seen?.dir ?? 0 };
         this.wind.push(v);
         this.measure(v, d);
         const at = this.zone.update(v);
         const wind = this.wind.read(now);
+        if (this.demo.phone) Object.assign(v, { speed: v.gs, speedFrom: num(v.gs) ? 'GPS' : null }); // 対気速度は測れない
         this.log.push(now, { ...v, windSpeed: wind?.speed });
-        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), reception: this.reception.read(now) };
+        this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), slow: this.slow.push(v), sink: this.sink.push(v.alt, now), reception: this.reception.read(now) };
       }
       return this.last;
+    }
+
+    // 知らせ始める早さを変える。変わったときだけ、判定を最初からやり直す
+    setLead(lead) {
+      if (lead === this.lead) return;
+      this.lead = lead;
+      this.zone = new Core.Zone(this.site, lead);
+      if (this.last) Object.assign(this.last, { at: '', ahead: null });
     }
 
     measure(v, d) {

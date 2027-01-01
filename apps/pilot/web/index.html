@@ -13,14 +13,14 @@
     <canvas id="canvas"></canvas>
     <div id="notice" role="status"></div>
     <div id="foot">
-      <div id="tags"><span>偽データ</span><span id="provisional"></span></div>
+      <div id="tags"><span id="source">偽データ</span><span id="provisional"></span></div>
       <div id="credit"></div>
     </div>
     <i id="unit"></i>
   </section>
   <section id="tiles">
     <div class="tile" id="speed"><p><span>速度</span><em>m/s</em><small></small></p><b></b></div>
-    <div class="tile" id="alt"><p><span>高度</span><em>m</em></p><b></b></div>
+    <div class="tile" id="alt"><p><span>高度</span><em>m</em><i hidden>▼</i></p><b></b></div>
   </section>
   <section id="strip">
     <div id="rpm"><span>回転</span><b></b></div>
@@ -39,6 +39,8 @@
   <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
   <button id="open" type="button">設定を変える</button>
   <button id="only" type="button">実際の大きさ</button>
+  <button id="phone" type="button"></button>
+  <button id="level" type="button">今を水平にする</button>
   <a href="chase.html">追走用</a>
 </form>
 
@@ -59,6 +61,7 @@
 <script src="field.js"></script>
 <script src="demo.js"></script>
 <script src="mission.js"></script>
+<script src="phone.js"></script>
 <script src="session.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>

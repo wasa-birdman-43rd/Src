@@ -36,6 +36,7 @@
       { key: 'clog', name: 'ピトー管の詰まり', at: 'cruise' },
       { key: 'lean', name: '右へ傾いた', at: 'cruise' },
       { key: 'altout', name: '高度計の途切れ', at: 'cruise' },
+      { key: 'fade', name: '力が落ちた', at: 'cruise' },
     ],
   };
   const scenesOf = (type) => [...SCENES[type], ...SCENES.fault].map((s) => (s.at === 'cruise' ? { ...s, at: SCENES[type][0].at } : s));
@@ -96,6 +97,9 @@
       const slow = this.scene.key === 'clog' && this.from;
       let want = { speed: slow ? 5.6 : 7.2, alt: this.lake ? 3.2 : 1.8, tv: 3, ta: this.lake ? 12 : 4 };
       if (!this.lake && this.speed < 6.6 && this.alt < 0.2) want = { ...want, speed: 7.6, alt: 0 };
+      // 力が落ちて高度が下がり、引いて保とうとして遅くなり、25 sで戻る
+      const faint = this.scene.key === 'fade' && this.from ? (this.t - this.from) % 40 : 0;
+      if (faint > 5 && faint < 30) want = { ...want, alt: 1, ta: 12, speed: faint > 18 ? 5.9 : 7 };
       if (this.done) want = { speed: this.alt > 0.3 ? 6.5 : 0, alt: 0, tv: 4, ta: 2 };
       this.speed += (want.speed - this.speed) * Math.min(1, dt / want.tv);
       const was = this.alt;

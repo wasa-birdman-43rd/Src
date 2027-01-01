@@ -285,6 +285,7 @@
     reset() {
       this.roll = this.at = null;
       this.level = 0;
+      this.over = new Latch(0, 1, 1); // 4度を1 s超えたら「傾き過ぎ」、3度まで戻って1 sたったら消す【仮】
     }
 
     push(roll, now) {
@@ -297,7 +298,45 @@
       this.at = now;
       const over = (less) => LEAN.steps.filter((s) => Math.abs(this.roll) >= s - less).length;
       this.level = Math.max(over(0), Math.min(this.level, over(0.7)));
-      return { right: Math.max(-1, Math.min(1, this.roll / LEAN.full)), level: this.level };
+      return { right: Math.max(-1, Math.min(1, this.roll / LEAN.full)), level: this.level, roll: this.roll, over: this.over.push(4 - Math.abs(this.roll), now) };
+    }
+  }
+
+  // ---- 速度と高度の知らせ ----
+
+  // 「遅い」。4 m/s未満は、発進の前や着水の後とみなす。2つの計器が食い違う間は、どちらが正しいか分からないので出さない。
+  class Slow {
+    constructor({ slow, fast }) {
+      this.latch = new Latch(slow, fast);
+    }
+
+    push(v) {
+      if (num(v.speed) && v.speed >= 4 && !v.speedDiffers) return this.latch.push(v.speed, v.now);
+      this.latch.value = false;
+      this.latch.since = null;
+      return false;
+    }
+  }
+
+  // 下がり続けているか。直近2 sの平均が、その10 s前の2 sの平均より0.4 m以上低ければtrue、差が0.2 mを切ったらfalse【仮】
+  class Sink {
+    constructor() {
+      this.rows = [];
+      this.value = false;
+    }
+
+    push(alt, now) {
+      const last = this.rows.at(-1);
+      if (!num(alt) || (last && now - last[0] > 1)) this.rows = []; // 途切れた前後を比べない
+      if (num(alt)) this.rows.push([now, alt]);
+      while (this.rows.length && now - this.rows[0][0] > 12) this.rows.shift();
+      const mean = (from, to) => {
+        const m = this.rows.filter(([t]) => now - t >= from && now - t < to);
+        return m.length ? m.reduce((sum, r) => sum + r[1], 0) / m.length : null;
+      };
+      const [old, fresh] = [mean(10, 12.1), mean(0, 2)];
+      this.value = num(old) && num(fresh) && old - fresh >= (this.value ? 0.2 : 0.4);
+      return this.value;
     }
   }
 
@@ -427,14 +466,14 @@
 
   // 0.5 s続いたら切り替える。境目の近くでちらつかないように、出す境目と消す境目を分ける。
   class Latch {
-    constructor(on, off) {
-      Object.assign(this, { on, off, value: false, since: null });
+    constructor(on, off, hold = 0.5) {
+      Object.assign(this, { on, off, hold, value: false, since: null });
     }
 
     push(c, now) {
       if (this.value ? c > this.off : c < this.on) {
         this.since ??= now;
-        if (now - this.since >= 0.5) {
+        if (now - this.since >= this.hold) {
           this.value = !this.value;
           this.since = null;
         }
@@ -445,7 +484,9 @@
 
   // 中にいるか、近くにいるかだけを知らせる。逃げる向きは出さない。
   class Zone {
-    constructor(site) {
+    // limitは、区域に入る何秒前から「向かっている」とするか
+    constructor(site, limit = site.venue.zone?.ahead ?? 0) {
+      this.limit = limit;
       this.shore = site.shore;
       this.zone = site.venue.zone;
       this.base = this.zone?.shore && site.proj.toXY(site.venue.base);
@@ -456,7 +497,7 @@
     reset() {
       this.inside = new Latch(0, 10);
       this.near = new Latch(this.zone?.near ?? -Infinity, (this.zone?.near ?? 0) + 30);
-      this.toward = new Latch(this.zone?.ahead ?? -Infinity, (this.zone?.ahead ?? 0) + 5);
+      this.toward = new Latch(this.zone ? this.limit : -Infinity, this.limit + 5);
       this.ahead = null; // 向かっているときの、入るまでの時間 [s]、場所、画面に出す秒
       this.lost = null;
     }
@@ -514,7 +555,7 @@
       const c = this.clearance(v.pos);
       // 発進位置のまわりは、もともと区域に近い。発進のたびに出さないように、「近い」は離れてから見る。
       const near = this.near.push(this.base && dist(v.pos, this.base) < this.zone.exempt ? Infinity : c, v.now);
-      const ahead = this.entry(v, (this.zone?.ahead ?? 0) + 5);
+      const ahead = this.entry(v, this.limit + 5);
       const toward = this.toward.push(ahead ? ahead.time : Infinity, v.now);
       const inside = this.inside.push(c, v.now);
       if (inside || !toward) this.ahead = null;
@@ -529,6 +570,7 @@
   }
 
   // 一番目立たせる知らせ。何もなければnull。atは禁止区域の判定、earlyは入る前から知らせるか、aheadはZone.ahead。
+  // earlyは、true（近いときから）、'ahead'（向かっているときから）、false（中だけ）
   function notice(v, at, early, ahead) {
     if (at === 'inside') return { tone: 'warning', word: '禁止区域の中' };
     if (!v.link && !v.pos) return { tone: 'none', word: '受信なし' };
@@ -537,7 +579,7 @@
       if (!ahead.sec) return { tone: 'toward', word: 'まもなく区域', voice: 'まもなく禁止区域' };
       return { tone: 'toward', word: `区域まで ${ahead.sec}秒`, voice: `禁止区域まで${ahead.sec}秒` };
     }
-    if (at === 'near' && early) return { tone: 'near', word: '禁止区域が近い' };
+    if (at === 'near' && early === true) return { tone: 'near', word: '禁止区域が近い' };
     return null;
   }
 
@@ -581,7 +623,7 @@
   // 3文字までに収める。10以上は小数を出さない。
   const fmtShort = (x) => (!num(x) ? '—' : Math.abs(x) < 9.95 ? x.toFixed(1) : String(Math.round(x)));
 
-  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, STEER, LEAN, Lean, Log, range, Reception, Trail, cover, Zone, notice, Steady, fix, sided, rudderWord, elevatorWord, fmtShort };
+  const Core = { num, norm360, makeProj, dist, bearing, move, Shore, Site, Store, Facing, Wind, windFrom, windClear, gap, STEER, LEAN, Lean, Slow, Sink, Log, range, Reception, Trail, cover, Zone, notice, Steady, fix, sided, rudderWord, elevatorWord, fmtShort };
   if (typeof module === 'object' && module.exports) module.exports = Core;
   else root.Core = Core;
 })(typeof self === 'object' ? self : this);

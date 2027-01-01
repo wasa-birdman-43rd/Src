@@ -80,8 +80,8 @@
     }
 
     // posは今の位置（なければnull）、dirは今の向き、lastは最後に取れた位置と向き、partsは軌跡、
-    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、uは文字の大きさの単位
-    draw({ now, pos, dir, last, parts, inside, wind, mesh, chaser, ahead, pins, alert, cover = 0, look, u }) {
+    // nowは今の時刻、windは風（まだ分からなければnull）、meshは予報の格子の風、chaserは追走する人の位置、aheadは区域に向かっているときの入る場所、pinsは想定フライトの目印、insideは禁止区域の中か、nearは区域の縁を太くして近いことを知らせるか、smoothは範囲をなめらかに変えるか、alertは区域の知らせが出ているか、coverは知らせの帯が上から隠す高さ [px]、uは文字の大きさの単位
+    draw({ now, pos, dir, last, parts, inside, near, smooth, wind, mesh, chaser, ahead, pins, alert, cover = 0, look, u }) {
       const el = this.canvas;
       const r = el.getBoundingClientRect();
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -118,7 +118,7 @@
         oy = north ? (cover + end) / 2 : Math.max(h * 0.5, end - u * 7);
         s = Math.min(s, (oy - cover - u * 3) / Math.max(AHEAD, ahead1));
       }
-      [s, oy] = this.glide(close, s, oy);
+      [s, oy] = this.glide(close || smooth, s, oy);
       const cos = Math.cos(-turn * RAD);
       const sin = Math.sin(-turn * RAD);
       const at = ([x, y]) => {
@@ -132,7 +132,7 @@
 
       screen();
       g.lineJoin = g.lineCap = 'round';
-      if (this.site.shore) this.drawLake(world, screen, inside, ahead && at(ahead.at), s, w, h);
+      if (this.site.shore) this.drawLake(world, screen, inside, ahead && at(ahead.at), near && pos && at(pos), s, w, h);
       else this.drawField(world, screen, s, w, h);
 
       // 測った風、北の印、距離の目安と重なる所には、予報を出さない。混ざって読み違えないため。
@@ -435,15 +435,15 @@
     }
 
     // 「そば」の広さと自機の位置を、0.3秒ほどかけて変える。急に跳ぶと、どこを見ていたか分からなくなるため。
-    glide(close, s, oy) {
+    glide(on, s, oy) {
       const ms = performance.now();
       const old = this.view;
-      if (close && old && ms - old.ms < 1000) {
+      if (on && old && ms - old.ms < 1000) {
         const k = 1 - Math.exp((old.ms - ms) / 150);
         s = old.s * (s / old.s) ** k;
         oy = old.oy + (oy - old.oy) * k;
       }
-      this.view = close ? { s, oy, ms } : null;
+      this.view = on ? { s, oy, ms } : null;
       return [s, oy];
     }
 
@@ -534,7 +534,7 @@
     }
 
     // spotは、向かっているときに区域へ入る、画面の上の場所
-    drawLake(world, screen, inside, spot, s, w, h) {
+    drawLake(world, screen, inside, spot, beside, s, w, h) {
       const g = this.g;
       const c = this.c;
       const u = this.u;
@@ -544,15 +544,16 @@
       g.fillStyle = c.water;
       g.fill(this.lake, 'evenodd');
       this.drawZone(inside ? 'alert' : 'zone', s);
-      if (spot) {
-        // 入る場所のまわりの区域だけを橙にする。どこに入るのかが分かるように。
+      // 入る場所のまわりの区域だけを橙にする。どこに入るのかが分かるように。近いだけのときは、自機のまわりの縁を太くする
+      for (const [spot1, tone] of [[beside, 'near'], [spot, 'ahead']]) {
+        if (!spot1) continue;
         g.save();
         screen();
         g.beginPath();
-        g.arc(...spot, Math.max(u * 12, 500 * s), 0, 7);
+        g.arc(...spot1, Math.max(u * 12, 500 * s), 0, 7);
         g.clip();
         world();
-        this.drawZone('ahead', s);
+        this.drawZone(tone, s);
         g.restore();
       }
       world();
@@ -568,19 +569,22 @@
       const c = this.c;
       const u = this.u;
       const m = this.site.venue.zone.shore;
+      const near = tone === 'near';
+      const edge = near ? c.ink : c[tone];
+      const fill = near || tone === 'zone' ? c.fill : c[`${tone}Fill`];
       g.save();
       g.clip(this.lake, 'evenodd');
       g.clip(this.open, 'evenodd');
-      g.strokeStyle = c[tone];
-      g.lineWidth = 2 * m + (u * 1.6) / s;
+      g.strokeStyle = edge;
+      g.lineWidth = 2 * m + (u * (near ? 5 : 1.6)) / s;
       g.stroke(this.lake);
-      g.strokeStyle = tone === 'zone' ? c.fill : c[`${tone}Fill`];
+      g.strokeStyle = fill;
       g.lineWidth = 2 * m;
       g.stroke(this.lake);
       // 斜線は地図に貼り付ける。画面に貼ると、向きが変わるたびに区域の中を流れて見える。
       // 間隔も、切りのよい長さ [m] の段階だけで変える。縮尺に合わせて少しずつ変えると、地図を広げる間に流れて見える。
       const size = Math.max(6, Math.round(u * 4));
-      const p = this.hatch(c[tone], size);
+      const p = this.hatch(near ? c.zone : c[tone], size);
       const ten = 10 ** Math.floor(Math.log10(size / s));
       const k = ([1, 2, 5, 10].find((x) => x * ten >= (size / s) * 0.75) * ten) / size;
       p.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]));
@@ -589,12 +593,12 @@
       g.restore();
       g.save();
       g.clip(this.lake, 'evenodd');
-      for (const color of [tone === 'zone' ? c.fill : c[`${tone}Fill`], p]) {
+      for (const color of [fill, p]) {
         g.fillStyle = color;
         g.fill(this.areas);
       }
-      g.strokeStyle = c[tone];
-      g.lineWidth = (u * 0.8) / s;
+      g.strokeStyle = edge;
+      g.lineWidth = (u * (near ? 2.5 : 0.8)) / s;
       g.stroke(this.areas);
       g.restore();
     }

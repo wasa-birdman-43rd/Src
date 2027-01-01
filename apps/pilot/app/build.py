@@ -1,0 +1,84 @@
+"""web/ をCapacitorで包み、AndroidのAPKを作る。
+
+使い方：python3 apps/pilot/app/build.py 出力先.apk [--private private.js]
+
+Node.js 22以上、JDK 21、Android SDK（ANDROID_HOME）が要る。組み立ての途中のものは、build/ に作る（Gitに入らない）。
+--private を付けたものは、公開できない資料にもとづく区域を含む。班の外へ渡さない。名前とIDを分けるので、公開用と並べて入れられる。
+"""
+
+import argparse
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+
+HERE = pathlib.Path(__file__).resolve().parent
+WEB = HERE.parent / "web"
+BUILD = HERE / "build"
+PACKAGE = "io.github.wasa_birdman_43rd.pilot"
+PERMISSIONS = ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]
+
+
+def run(*args, cwd=BUILD):
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def replace(path, pattern, new):
+    """1か所だけ書き換える。Capacitorの版が変わって合わなくなったら、止まるようにする。"""
+    text, n = re.subn(pattern, lambda _: new, path.read_text(encoding="utf-8"))
+    if n != 1:
+        raise SystemExit(f"{path.name}：「{pattern}」が{n}か所ある。1か所のはず")
+    path.write_text(text, encoding="utf-8")
+
+
+def prepare(private):
+    shutil.rmtree(BUILD, ignore_errors=True)
+    BUILD.mkdir()
+    for name in ["package.json", "package-lock.json"]:
+        shutil.copy(HERE / name, BUILD)
+    shutil.copytree(WEB, BUILD / "www", ignore=shutil.ignore_patterns("private.js"))
+    if private:
+        shutil.copy(private, BUILD / "www" / "private.js")
+    package = PACKAGE + (".team" if private else "")
+    config = {
+        "appId": package,
+        "appName": "鳥人間表示（班内用）" if private else "鳥人間表示",
+        "webDir": "www",
+        "plugins": {"SystemBars": {"hidden": True, "initialViewportFitValueHint": "cover"}},
+    }
+    (BUILD / "capacitor.config.json").write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+    run("npm", "ci", "--no-audit", "--no-fund")
+    run("npx", "cap", "add", "android")
+
+    android = BUILD / "android"
+    main = android / "app/src/main"
+    activity = (HERE / "MainActivity.java").read_text(encoding="utf-8").replace("PACKAGE", package)
+    (main / "java" / package.replace(".", "/") / "MainActivity.java").write_text(activity, encoding="utf-8")
+    uses = "\n".join(f'    <uses-permission android:name="android.permission.{p}" />' for p in PERMISSIONS)
+    replace(main / "AndroidManifest.xml", r"(?=</manifest>)", uses + "\n")
+    # 位置や設定を、端末の外へバックアップしない
+    replace(main / "AndroidManifest.xml", r'android:allowBackup="true"', 'android:allowBackup="false"')
+    replace(android / "variables.gradle", r"minSdkVersion = \d+", "minSdkVersion = 26")  # アイコンが1種類で済む版から
+    replace(main / "res/values/ic_launcher_background.xml", r"#FFFFFF", "#0B5C8A")
+    shutil.copy(HERE / "icon.xml", main / "res/drawable/ic_plane.xml")
+    for name in ["ic_launcher", "ic_launcher_round"]:
+        replace(main / f"res/mipmap-anydpi-v26/{name}.xml", "@mipmap/ic_launcher_foreground", "@drawable/ic_plane")
+    return android
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=pathlib.Path)
+    parser.add_argument("--private", type=pathlib.Path)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    android = prepare(args.private.resolve() if args.private else None)
+    # 配布用の署名はせず、開発用の鍵で署名する。鍵は組み立てた端末ごとに違う
+    run("./gradlew", "--no-daemon", "--console=plain", "assembleDebug", cwd=android)
+    shutil.copy(android / "app/build/outputs/apk/debug/app-debug.apk", out)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()

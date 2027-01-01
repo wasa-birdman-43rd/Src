@@ -113,7 +113,8 @@ test('抜けたデータ：飛行データの連番だけで数え、送り直�
 });
 
 test('傾き：右が下がれば正。端で止まり、分からなければnull', () => {
-  const one = (roll) => new Core.Lean().push(roll, 0);
+  const pick = (k) => k && { right: k.right, level: k.level };
+  const one = (roll) => pick(new Core.Lean().push(roll, 0));
   assert.equal(one(null), null);
   assert.deepEqual(one(0), { right: 0, level: 0 });
   assert.deepEqual(one(5), { right: 0.5, level: 1 });
@@ -122,7 +123,7 @@ test('傾き：右が下がれば正。端で止まり、分からなければnu
   const l = new Core.Lean();
   l.push(8, 0);
   assert.equal(l.push(null, 0.1), null);
-  assert.deepEqual(l.push(0, 0.2), { right: 0, level: 0 }, '途切れたら、前の値を混ぜない');
+  assert.deepEqual(pick(l.push(0, 0.2)), { right: 0, level: 0 }, '途切れたら、前の値を混ぜない');
 });
 
 test('傾き：境目の近くでゆれても、色が行き来しない', () => {
