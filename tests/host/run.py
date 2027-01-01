@@ -25,6 +25,7 @@ LOGIC_TESTS = [
     ("Cockpitの操舵の判断", "test_cockpit_steering.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
+    ("設定の保存", "test_settings_store.cpp", ["cockpit"]),
 ]
 
 # (説明, 基板, 置換前, 置換後, 出るはずのエラー)

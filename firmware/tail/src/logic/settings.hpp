@@ -19,6 +19,9 @@ using core::TimeUs;
 inline constexpr int kIcsMin = 3500;
 inline constexpr int kIcsMax = 11500;
 
+// 下の構造体か値の意味を変えたら、1増やす。前の版で保存した設定は使えなくなる。
+inline constexpr std::uint16_t kSettingsVersion = 1;
+
 // すべてint16_tにして、詰め物のバイトを作らない（CRCで検査するため）。
 struct AxisSettings {
     std::int16_t center;       // 舵の中立
