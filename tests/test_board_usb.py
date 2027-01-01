@@ -165,6 +165,7 @@ class FakeTail(FakeBoard):
         self.draft = copy.deepcopy(self.saved)
         self.maintenance = False
         self.broken_flash = False
+        self.restart_after = 0  # 再起動するまでに、statusへ答える回数
 
     def answer(self, command):
         name, _, arguments = command.partition(" ")
@@ -174,7 +175,12 @@ class FakeTail(FakeBoard):
         if name == "get":
             return "ok " + " ".join(f"{k}={v}" for k, v in self.draft[given["axis"]].items())
         if name == "status":
-            return f"ok maintenance={int(self.maintenance)} settings=ok"
+            reply = f"ok maintenance={int(self.maintenance)} settings=ok"
+            self.restart_after -= 1
+            if self.restart_after == 0:
+                self.maintenance = False
+                self.draft = copy.deepcopy(self.saved)
+            return reply
         if name == "maint_enter":
             self.maintenance = True
         elif name == "set":
@@ -186,8 +192,7 @@ class FakeTail(FakeBoard):
                 self.saved = copy.deepcopy(self.draft)
             return "ok save_ms=12"
         elif name == "maint_exit":
-            self.maintenance = False
-            self.draft = copy.deepcopy(self.saved)
+            self.restart_after = 2  # 実機と同じく、答えてから少し後に再起動する
         return "ok"
 
 
@@ -220,6 +225,16 @@ class WriteSettingsTest(unittest.TestCase):
             (self.text, "n"),
         ):
             self.assertEqual(self.write(text, answer), 1)
+        self.assertNotIn("maint_enter", self.board.commands)
+
+    def test_number(self):
+        for written in ("07550", "+7550", "７５５０"):
+            self.assertEqual(self.write(self.text.replace("center=7500", f"center={written}")), 0)
+            self.assertEqual(self.board.saved["rudder"]["center"], "7550")
+        self.board.commands.clear()
+        for written in ("", "75.5", "−7550", "7550度"):
+            self.assertEqual(self.write(self.text.replace("center=7500", f"center={written}")), 1)
+            self.assertEqual(self.shown[-1], f"整数でない: rudder.center={written}")
         self.assertNotIn("maint_enter", self.board.commands)
 
     def test_refused(self):

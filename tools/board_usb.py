@@ -66,7 +66,7 @@ def request(port, command, timeout=2.0):
     """要求を送り、応答の値を返す。断られたら、Refusedを出す。"""
     ok, values = ask(port, command, timeout)
     if not ok:
-        raise Refused(f"{command.split()[0]} を断られた: {values['code']}")
+        raise Refused(f"{command} を断られた: {values['code']}")
     return values
 
 
@@ -90,7 +90,12 @@ def write_settings(port, text, read=input, show=print):
     if missing := current.keys() - given.keys():
         show(f"足りない項目がある: {' '.join(sorted(missing))}")
         return 1
-    wanted = {key: given[key] for key in current}
+    wanted = {}
+    for key in current:
+        if not re.fullmatch(r"[+-]?\d+", given[key]):
+            show(f"整数でない: {key}={given[key]}")
+            return 1
+        wanted[key] = str(int(given[key]))  # 基板が返す形（+や先頭の0が無い半角）にそろえる
     for key, value in wanted.items():
         if value != current[key]:
             show(f"  {key}: {current[key]} → {value}")
@@ -118,7 +123,7 @@ def write_settings(port, text, read=input, show=print):
     if read_settings(port) != wanted or request(port, "status")["settings"] != "ok":
         show("再起動した後の設定が、書いたものと違う。この基板を使わない")
         return 1
-    show("書き込んだ設定と一致した。操縦桿と舵面の向きを目で確かめる")
+    show("書き込んだ設定と一致した")
     return 0
 
 
