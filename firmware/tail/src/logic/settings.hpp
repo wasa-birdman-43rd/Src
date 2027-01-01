@@ -31,6 +31,9 @@ struct AxisSettings {
     std::int16_t launch_trim;  // 発進時のトリム（-10000〜+10000）
 };
 
+// 下の構造体か値の意味を変えたら、1増やす。前の版で保存した設定は使えなくなる。
+inline constexpr std::uint16_t kSettingsVersion = 1;
+
 struct Settings {
     AxisSettings axis[kAxisCount];
 };

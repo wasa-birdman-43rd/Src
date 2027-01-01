@@ -56,6 +56,9 @@ struct TrimSettings {
 };
 inline constexpr TrimSettings kDefaultTrim = {150, 2500};  // 仮
 
+// 下の構造体か値の意味を変えたら、1増やす。前の版で保存した設定は使えなくなる。
+inline constexpr std::uint16_t kSettingsVersion = 1;
+
 struct Settings {
     AxisSettings axis[kAxisCount];
     TrimSettings trim;

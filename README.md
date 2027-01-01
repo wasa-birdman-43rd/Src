@@ -2,7 +2,7 @@
 
 操舵基板（Cockpit・Tail）のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：書き込んで動くのは起動確認だけです。GPIOを安全側に設定し、STAT LEDを点滅させます。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、まだ組み込んでいません。CAN、外部ウォッチドッグの更新は未実装で、実機では未確認です。
+> **現在の状態（2027-01-01）**：書き込んで動くのは起動確認だけです。GPIOを安全側に設定し、保存した設定を使えるかをログに出して、STAT LEDを点滅させます。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、まだ組み込んでいません。CAN、外部ウォッチドッグの更新は未実装で、実機では未確認です。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -16,9 +16,11 @@
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
 | `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（RAM上の破損を見つける） |
+| `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
+| `firmware/common/partitions.csv` | フラッシュの区画。両基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、操舵の判断、CockpitとTailの結合、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、操舵の判断、CockpitとTailの結合、設定の保存、Docsとの一致 |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 
 ## ビルドと書込み
