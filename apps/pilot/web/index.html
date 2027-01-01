@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>パイロット表示の草案</title>
+<meta name="claude:search" content="人力飛行機のパイロットが見るスマホ画面の草案。カーナビのように、曲がる向き、次の目標までの距離、地図、対気速度、高度を大きく出す。琵琶湖と富士川滑空場を切り替え、偽データの場面を選んで見え方を確かめる。別名：操縦者用ナビ、フライトディスプレイ、HPA display。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage" aria-label="パイロットの画面">
+  <section id="panel" data-tone="none">
+    <svg id="icon" viewBox="-50 -50 100 100" aria-hidden="true"><path id="arrow"></path></svg>
+    <div id="say">
+      <div id="word" role="status"></div>
+      <div id="sub"></div>
+      <div id="way"><span id="wayname"></span><b id="waynum"></b><i id="wayunit"></i></div>
+    </div>
+  </section>
+  <section id="map">
+    <canvas id="canvas"></canvas>
+    <div class="edge" id="left" aria-hidden="true"></div>
+    <div class="edge" id="right" aria-hidden="true"></div>
+    <div id="tags"><span id="fake">偽データ</span><span id="provisional"></span></div>
+    <div id="next"></div>
+    <div id="credit"></div>
+  </section>
+  <section id="tiles">
+    <div class="tile" id="speed"><p><span>速度</span><em></em><small></small></p><b></b><div class="gauge"><i></i><u></u></div></div>
+    <div class="tile" id="alt"><p><span>高度</span><em></em><small></small></p><b></b><div class="gauge"><i></i><u></u></div></div>
+  </section>
+  <section id="strip">
+    <div id="rpm"><span>回転</span><b></b></div>
+    <div id="rec"></div>
+    <button id="mark" type="button">印</button>
+  </section>
+</main>
+
+<form id="desk" aria-label="草案を見るための操作">
+  <label>会場<select id="venue"></select></label>
+  <label>コース<select id="choice"></select></label>
+  <label class="wide">場面<select id="scene"></select></label>
+  <label>速さ<select id="rate"><option value="1">1倍</option><option value="5">5倍</option><option value="20">20倍</option></select></label>
+  <button id="again" type="button">最初から</button>
+  <button id="sound" type="button" aria-pressed="false">声 切</button>
+  <button id="only" type="button">画面だけ</button>
+</form>
+
+<script src="core.js"></script>
+<script src="frame.js"></script>
+<script src="venues.js"></script>
+<script src="lake.js"></script>
+<script src="field.js"></script>
+<script src="demo.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
