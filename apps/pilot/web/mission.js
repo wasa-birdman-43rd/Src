@@ -326,7 +326,7 @@
   const missions = NAMES.map(([key, name]) => ({ key, name }));
   const makeDemo = (site, key) => (isMission(key) && site.venue.type === 'lake' ? new Mission(site, key) : new Demo(site, key));
 
-  const api = { Mission, PLAN, WIND, makeDemo, missions };
+  const api = { Mission, makeDemo, missions };
   if (node) module.exports = api;
   else Object.assign(root, api);
 })(typeof self === 'object' ? self : this);

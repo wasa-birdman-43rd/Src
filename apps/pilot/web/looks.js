@@ -29,6 +29,8 @@
   const FIRST = '5'; // 初めに出す案
 
   const planOf = (key) => ({ ...base, ...(PLANS.find((p) => p.key === key) || PLANS[0]).set });
+  // 案を選んだときの設定。案に含めないものは、いまのまま残す
+  const choose = (now, key) => ({ ...planOf(key), ...Object.fromEntries(APART.map((k) => [k, now[k]])) });
   // 残しておいた設定を読む。知らない項目と値は使わない。
   const clean = (saved) => {
     const s = planOf(FIRST);
@@ -40,7 +42,7 @@
   // いまの見え方と同じ案。1つでも違えばnull。
   const planFor = (s) => (PLANS.find((p) => SETTINGS.every(({ key }) => APART.includes(key) || shown(planOf(p.key))[key] === shown(s)[key])) || { key: null }).key;
 
-  const Looks = { SETTINGS, PLANS, FIRST, planOf, clean, shown, planFor };
+  const Looks = { SETTINGS, PLANS, FIRST, planOf, choose, clean, shown, planFor };
   if (typeof module === 'object' && module.exports) module.exports = Looks;
   else root.Looks = Looks;
 })(typeof self === 'object' ? self : this);

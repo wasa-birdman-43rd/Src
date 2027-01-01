@@ -222,8 +222,8 @@
 
   // タブレットでは、地図、グラフ、一覧を全部並べる。高さが足りないときは、スマホと同じ切り替えにする。
   // 想定フライトのページの枠は、横の画面に分けた残りなので、少し狭くても並べる
-  const wide = matchMedia(`(min-width: 700px) and (min-height: 900px), (min-width: ${player.remote ? 800 : 900}px) and (min-height: 561px) and (orientation: landscape)`);
-  (wide.onchange = () => document.body.classList.toggle('wide', wide.matches))();
+  const tablet = matchMedia(`(min-width: 700px) and (min-height: 900px), (min-width: ${player.remote ? 800 : 900}px) and (min-height: 561px) and (orientation: landscape)`);
+  (tablet.onchange = () => document.body.classList.toggle('tablet', tablet.matches))();
 
   // 画面の試験と撮影で使う
   self.chase = {

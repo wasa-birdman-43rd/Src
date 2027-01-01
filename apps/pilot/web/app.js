@@ -59,7 +59,7 @@
         b.type = 'button';
         b.value = p.key;
         b.textContent = `案${p.key} ${p.name}`;
-        b.onclick = () => setLook({ ...Looks.planOf(p.key), slow: look.slow, voice: look.voice });
+        b.onclick = () => setLook(Looks.choose(look, p.key));
         return b;
       }),
     );
@@ -105,25 +105,28 @@
     if (say.tone === 'toward' && player.session.last.ahead.sec <= 20) stages.push('toward20');
     const fresh = stages.filter((k) => !(real - heard[k] < 10)).length; // 10 s消えていたら、新しい知らせとみなす
     for (const k of stages) heard[k] = real;
-    if (fresh) utter(say.voice || say.word, () => setTimeout(() => stages.forEach((k) => delete heard[k]), 2000));
+    if (!fresh) return;
+    // 読めなければ、知らせが続く間、約2秒ごとに試す
+    utter(say.voice || say.word).then((ok) => {
+      if (!ok) setTimeout(() => stages.forEach((k) => delete heard[k]), 2000);
+    });
   }
-  // 読めなければ、設定の欄にそう出し、少し待ってからもう1回試す
-  function utter(word, retry = () => {}) {
-    const mute = (bad) => (document.querySelector('#set-voice span').textContent = bad ? '区域の声（鳴らない）' : '区域の声');
+  // 読めたかを返す。端末の読み上げが読めなければ、設定の欄にも出す
+  async function utter(word) {
     if (native) {
-      native('TextToSpeech', 'speak', { text: word, lang: 'ja-JP', rate: 1, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).then(
-        () => mute(false),
-        () => {
-          mute(true);
-          retry();
-        },
+      const ok = await native('TextToSpeech', 'speak', { text: word, lang: 'ja-JP', rate: 1, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 }).then(
+        () => true,
+        () => false,
       );
-      return;
+      const { name } = Looks.SETTINGS.find((s) => s.key === 'voice');
+      text(document.querySelector('#set-voice span'), ok ? name : `${name}（鳴らない）`);
+      return ok;
     }
     const s = new SpeechSynthesisUtterance(word);
     s.lang = 'ja-JP';
     speechSynthesis.cancel();
     speechSynthesis.speak(s);
+    return true;
   }
 
   // ---- 表示 ----

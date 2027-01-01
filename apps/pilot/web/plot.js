@@ -36,11 +36,32 @@
       };
     }
 
+    // logは記録、nowは今の時刻、spanは出す長さ [s]
     draw(log, now, span) {
+      const size = this.fit();
+      if (!size) return;
+      const area = { left: 36, right: size.w - 12, head: 18, h: size.h }; // headは時間の軸。下に置くと、画面が低いときに隠れる
+      const long = area.right - area.left;
+      const x = (t) => area.right - ((now - t) / span) * long;
+      const touching = this.cursor !== null && this.cursor >= area.left && this.cursor <= area.right;
+      const touched = touching ? now - ((area.right - this.cursor) / long) * span : null;
+      // 触っていなければ最後の行。1 sより古ければ、今の値とはしない
+      const last = log.rows.at(-1);
+      const shown = touching ? log.near(touched) : last && now - last.now <= 1 ? last : null;
+      const rows = log.recent(now, span);
+      const tall = (area.h - area.head) / CHARTS.length;
+      // 線の端の形は、次の段と、触った線にも残る
+      CHARTS.forEach((c, i) => this.drawChart(c, { ...area, y0: area.head + i * tall, tall, x }, rows, shown));
+      this.drawTime(area, span);
+      if (touching) this.drawTouch(area, Math.round(now - touched));
+    }
+
+    // キャンバスの大きさを合わせて、消す。隠れていればnull
+    fit() {
       const el = this.canvas;
       const box = el.parentElement.getBoundingClientRect();
       const w = Math.round(box.width);
-      if (w < 50 || box.height < 20) return; // 隠れている
+      if (w < 50 || box.height < 20) return null;
       // 1段の高さに下限を置く。足りない分は、縦に動かして見る。低すぎると、線が平らに見える。
       const h = Math.max(Math.floor(box.height), CHARTS.length * 62 + 18);
       const px = Math.min(2, root.devicePixelRatio || 1);
@@ -49,106 +70,119 @@
         el.height = Math.round(h * px);
         Object.assign(el.style, { width: `${w}px`, height: `${h}px` });
       }
-      const g = this.g;
-      g.setTransform(px, 0, 0, px, 0, 0);
-      g.clearRect(0, 0, w, h);
-      const left = 36;
-      const right = w - 12;
-      const head = 18; // 時間の軸。下に置くと、画面が低いときに隠れる
-      const tall = (h - head) / CHARTS.length;
-      const x = (t) => right - ((now - t) / span) * (right - left);
-      const touched = this.cursor !== null && this.cursor >= left && this.cursor <= right ? now - ((right - this.cursor) / (right - left)) * span : null;
-      const rows = log.recent(now, span);
-      const write = (s, px0, py, { size = 12, bold = 400, color = SOFT, align = 'left' } = {}) => {
-        g.font = `${bold} ${size}px Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif`;
-        g.fillStyle = color;
-        g.textAlign = align;
-        g.textBaseline = 'middle';
-        g.fillText(s, px0, py);
-        return g.measureText(s).width;
-      };
-      // 触っていなければ最後の行。1 sより古ければ、今の値とはしない
-      const last = log.rows.at(-1);
-      const shown = touched !== null ? log.near(touched) : last && now - last.now <= 1 ? last : null;
+      this.g.setTransform(px, 0, 0, px, 0, 0);
+      this.g.clearRect(0, 0, w, h);
+      return { w, h };
+    }
 
-      CHARTS.forEach((c, i) => {
-        const y0 = head + i * tall;
-        const top = y0 + 29;
-        const bottom = y0 + tall - 7;
-        let [lo, hi] = Core.range(rows.flatMap((r) => c.lines.map(([k]) => r[k])), c.min);
-        if (c.zero) {
-          hi = Math.max(-lo, hi, c.min / 2);
-          lo = -hi;
-        }
-        const y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-        // 名前と値
-        let at = 8 + write(c.name, 8, y0 + 12, { size: 13, bold: 700, color: INK }) + 4;
-        at += write(c.unit, at, y0 + 12) + 8;
-        let end = right;
-        for (const [key, name, color] of [...c.lines].reverse()) {
-          const v = shown?.[key];
-          end -= write(Core.fix(v, c.digits), end, y0 + 12, { size: 15, bold: 700, color: INK, align: 'right' }) + 4;
-          if (!name) continue;
-          end -= write(name, end, y0 + 12, { align: 'right' }) + 4;
-          g.fillStyle = color;
-          g.fillRect(end - 12, y0 + 10.5, 12, 3);
-          end -= 20;
-        }
-        // 目盛り
-        g.lineWidth = 1;
-        for (const v of [lo, (lo + hi) / 2, hi]) {
-          g.strokeStyle = c.zero && v === 0 ? '#8a949f' : GRID;
-          g.beginPath();
-          g.moveTo(left, Math.round(y(v)) + 0.5);
-          g.lineTo(right, Math.round(y(v)) + 0.5);
-          g.stroke();
-          if (v !== (lo + hi) / 2 || (c.zero && tall > 70)) write(String(+v.toFixed(1)), left - 5, y(v), { size: 11, align: 'right' });
-        }
-        // 線。値が無い所と、0.6 sを超えて空いた所は、つながない
-        for (const [key, , color] of [...c.lines].reverse()) {
-          g.beginPath();
-          let before = null;
-          for (const r of rows) {
-            if (!Core.num(r[key])) {
-              before = null;
-              continue;
-            }
-            if (before !== null && r.now - before <= 0.6) g.lineTo(x(r.now), y(r[key]));
-            else g.moveTo(x(r.now), y(r[key]));
-            before = r.now;
-          }
-          g.strokeStyle = color;
-          g.lineWidth = 2;
-          g.lineJoin = g.lineCap = 'round';
-          g.stroke();
-          const v = shown?.[key];
-          if (!Core.num(v)) continue;
-          g.beginPath();
-          g.arc(x(shown.now), y(v), 4, 0, 7);
-          g.fillStyle = color;
-          g.fill();
-          g.lineWidth = 2;
-          g.strokeStyle = '#fff';
-          g.stroke();
-        }
-      });
-      // 時間の軸
-      const base = head / 2;
-      write(`${span / 60}分前`, left, base);
-      write(`${span / 120}分前`, (left + right) / 2, base, { align: 'center' });
-      write('今', right, base, { align: 'right' });
-      if (touched !== null) {
-        g.strokeStyle = INK;
-        g.lineWidth = 1;
-        g.beginPath();
-        g.moveTo(this.cursor, head);
-        g.lineTo(this.cursor, h);
-        g.stroke();
-        const s = Math.round(now - touched);
-        g.fillStyle = '#fff';
-        g.fillRect(Math.min(right - 62, Math.max(left, this.cursor - 31)), base - 8, 62, 17);
-        write(s < 60 ? `${s}秒前` : `${Math.floor(s / 60)}分${s % 60}秒前`, Math.min(right - 31, Math.max(left + 31, this.cursor)), base, { bold: 700, color: INK, align: 'center' });
+    // 字を書き、その幅を返す
+    write(s, x, y, { size = 12, bold = 400, color = SOFT, align = 'left' } = {}) {
+      const { g } = this;
+      g.font = `${bold} ${size}px Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif`;
+      g.fillStyle = color;
+      g.textAlign = align;
+      g.textBaseline = 'middle';
+      g.fillText(s, x, y);
+      return g.measureText(s).width;
+    }
+
+    // 1段。y0は段の上の端、tallは段の高さ
+    drawChart(c, area, rows, shown) {
+      const top = area.y0 + 29;
+      const bottom = area.y0 + area.tall - 7;
+      let [lo, hi] = Core.range(rows.flatMap((r) => c.lines.map(([k]) => r[k])), c.min);
+      if (c.zero) {
+        hi = Math.max(-lo, hi, c.min / 2);
+        lo = -hi;
       }
+      const y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
+      this.drawHead(c, area, shown);
+      this.drawGrid(c, area, lo, hi, y);
+      for (const [key, , color] of [...c.lines].reverse()) this.drawLine(key, color, area.x, y, rows, shown);
+    }
+
+    // 名前と値
+    drawHead(c, { y0, right }, shown) {
+      const { g } = this;
+      const y = y0 + 12;
+      const from = 8 + this.write(c.name, 8, y, { size: 13, bold: 700, color: INK }) + 4;
+      this.write(c.unit, from, y);
+      let end = right;
+      for (const [key, name, color] of [...c.lines].reverse()) {
+        end -= this.write(Core.fix(shown?.[key], c.digits), end, y, { size: 15, bold: 700, color: INK, align: 'right' }) + 4;
+        if (!name) continue;
+        end -= this.write(name, end, y, { align: 'right' }) + 4;
+        g.fillStyle = color;
+        g.fillRect(end - 12, y - 1.5, 12, 3);
+        end -= 20;
+      }
+    }
+
+    // 目盛り
+    drawGrid(c, { left, right, tall }, lo, hi, y) {
+      const { g } = this;
+      const mid = (lo + hi) / 2;
+      g.lineWidth = 1;
+      for (const v of [lo, mid, hi]) {
+        g.strokeStyle = c.zero && v === 0 ? '#8a949f' : GRID;
+        g.beginPath();
+        g.moveTo(left, Math.round(y(v)) + 0.5);
+        g.lineTo(right, Math.round(y(v)) + 0.5);
+        g.stroke();
+        if (v !== mid || (c.zero && tall > 70)) this.write(String(+v.toFixed(1)), left - 5, y(v), { size: 11, align: 'right' });
+      }
+    }
+
+    // 線と、値を出している時刻の点。値が無い所と、0.6 sを超えて空いた所は、つながない
+    drawLine(key, color, x, y, rows, shown) {
+      const { g } = this;
+      g.beginPath();
+      let before = null;
+      for (const r of rows) {
+        if (!Core.num(r[key])) {
+          before = null;
+          continue;
+        }
+        if (before !== null && r.now - before <= 0.6) g.lineTo(x(r.now), y(r[key]));
+        else g.moveTo(x(r.now), y(r[key]));
+        before = r.now;
+      }
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.lineJoin = g.lineCap = 'round';
+      g.stroke();
+      const v = shown?.[key];
+      if (!Core.num(v)) return;
+      g.beginPath();
+      g.arc(x(shown.now), y(v), 4, 0, 7);
+      g.fillStyle = color;
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = '#fff';
+      g.stroke();
+    }
+
+    // 時間の軸
+    drawTime({ left, right, head }, span) {
+      const y = head / 2;
+      this.write(`${span / 60}分前`, left, y);
+      this.write(`${span / 120}分前`, (left + right) / 2, y, { align: 'center' });
+      this.write('今', right, y, { align: 'right' });
+    }
+
+    // 触っている時刻の線と、何秒前かの札
+    drawTouch({ left, right, head, h }, ago) {
+      const { g, cursor } = this;
+      const y = head / 2;
+      g.strokeStyle = INK;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(cursor, head);
+      g.lineTo(cursor, h);
+      g.stroke();
+      g.fillStyle = '#fff';
+      g.fillRect(Math.min(right - 62, Math.max(left, cursor - 31)), y - 8, 62, 17);
+      this.write(ago < 60 ? `${ago}秒前` : `${Math.floor(ago / 60)}分${ago % 60}秒前`, Math.min(right - 31, Math.max(left + 31, cursor)), y, { bold: 700, color: INK, align: 'center' });
     }
   }
 
