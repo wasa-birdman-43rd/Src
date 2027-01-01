@@ -40,7 +40,7 @@ class IcsUart {
 
     // 指令を送り、返信を待つ。時間内に全部届かないか、受信に誤りがあればfalseを返す。
     bool exchange(std::span<const std::uint8_t> command, std::span<std::uint8_t> reply) {
-        if (!events_) return false;
+        if (!uart_is_driver_installed(kPort)) return false;
         uart_flush_input(kPort);  // 前の通信に遅れて届いた返信を捨てる
         xQueueReset(events_);
         uart_write_bytes(kPort, command.data(), command.size());

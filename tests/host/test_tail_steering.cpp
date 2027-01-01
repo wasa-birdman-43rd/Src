@@ -319,6 +319,16 @@ void test_restart() {
     }
     {
         World w = saved;
+        w.servo[kElevator] = 7720 + 300;  // 風で遅れている
+        Cockpit no_trim = cockpit;
+        no_trim.trim_alive = false;
+        Tail first(w, true);
+        Tail second(w, true);
+        second.run(no_trim, 20'000);
+        check(at(w, 8500, 7720), "続けて再起動しても、返信より残した値を使う");
+    }
+    {
+        World w = saved;
         w.retained.crc ^= 1;
         Tail tail(w, true, kSettings, false);
         tail.run(cockpit, 1'000'000);
@@ -370,15 +380,27 @@ void test_servo_reply() {
         tail.run(cockpit, 1'000'000);
         tail.can_read_servo = false;
         tail.run(cockpit, 40'000);
-        const bool early = tail.steering.servo_fault(kRudder);
+        tail.can_read_servo = true;
         tail.run(cockpit, 10'000);
+        check(tail.both(AxisPhase::kNormal), "4回までの抜けでは、動きを変えない");
+        tail.can_read_servo = false;
+        tail.run(cockpit, 50'000);
+        const bool found = tail.steering.servo_fault(kRudder);
         cockpit.stick.stick[kRudder] = 10000;
         tail.run(cockpit, 1'000'000);
-        check(!early && tail.steering.servo_fault(kRudder) && at(world, 8500, 8000),
-              "5回続けて返信が無ければ異常とし、指令は送り続ける");
+        check(found && at(world, 8500, 8000), "5回続けて返信が無ければ異常とし、指令は送り続ける");
         tail.can_read_servo = true;
         tail.run(cockpit, 10'000);
         check(!tail.steering.servo_fault(kRudder), "返信が戻れば、異常を解く");
+
+        cockpit.alive = false;
+        for (int i = 0; i < 17; ++i) {
+            tail.can_read_servo = false;
+            tail.run(cockpit, 50'000);
+            tail.can_read_servo = true;
+            tail.run(cockpit, 10'000);
+        }
+        check(at(world, 7500, 8000), "途絶の間に返信がほとんど抜けても、トリムの位置に着く");
     }
     {
         World world;

@@ -45,13 +45,13 @@ enum class AxisPhase : std::uint8_t {
     kCatchUp,    // 変化率を制限しながら指令へ追いつく
     kNormal,     // 指令のとおりに動かす
     kReturning,  // トリムの位置へ戻している
-    kAtTrim,     // トリムの位置で待つ
+    kAtTrim,     // トリムの位置で待つ。離れていれば、追いつき中と同じ速さで動かす
 };
 
 enum class TrimSource : std::uint8_t { kUnknown, kEstimated, kRetained, kReceived };
 
 struct Output {
-    // 軸ごとの、サーボへ送る位置。値が無ければ何も送らない。
+    // 軸ごとの、サーボへ送る位置。値が無ければ送らない（呼び出し側は、位置を読むだけにする）。
     std::optional<std::int16_t> position[kAxisCount];
     // RAM上の設定が壊れている。呼び出し側は、サーボへ送らずに再起動する。
     bool restart_required = false;

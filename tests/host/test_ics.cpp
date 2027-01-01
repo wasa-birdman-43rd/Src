@@ -1,4 +1,4 @@
-// サーボとの通信の中身の試験。値は、近藤科学「ICS3.5/3.6ソフトウェアマニュアル」2.9の例を使う。
+// サーボとの通信の中身の試験。形は、近藤科学「ICS3.5/3.6ソフトウェアマニュアル」2.9による。
 #include <algorithm>
 #include <span>
 #include <vector>
@@ -18,9 +18,9 @@ struct FakeBus {
 
     bool exchange(std::span<const std::uint8_t> command, std::span<std::uint8_t> out) {
         sent.assign(command.begin(), command.end());
-        if (reply.size() != out.size()) return false;
-        std::copy(reply.begin(), reply.end(), out.begin());
-        return true;
+        // 実機と同じく、失敗しても、届いた分は書いてから返す。
+        std::copy_n(reply.begin(), std::min(reply.size(), out.size()), out.begin());
+        return reply.size() == out.size();
     }
 };
 
@@ -41,6 +41,7 @@ void test_move() {
     bus = {{0x80, 0x1B, 0x2C}};
     check(ics::move(bus, 0, 11500) == 3500 && bus.sent == Bytes{0x80, 0x59, 0x6C},
           "番号0の返信は、先頭が0x80（p.13）");
+    check(move(1, 3500, {0x01, 0x59, 0x6C}) == 11500, "範囲の端の位置");
     check(!move(0, 7500, {0x00, 0x3A, 0x4C}) && !move(1, 7500, {0x81, 0x3A, 0x4C}),
           "先頭が決まりと違う返信を使わない");
 
@@ -66,6 +67,8 @@ void test_broken_reply() {
     check(!move(1, 7500, {0x01, 0xBA, 0x4C}) && !move(1, 7500, {0x01, 0x3A, 0xCC}) &&
               !move(1, 7500, {0x01, 0x00, 0x00}) && !move(1, 7500, {0x01, 0x7F, 0x7F}),
           "あり得ない位置の返信を使わない");
+    check(!move(1, 7500, {0x01, 0x3A, 0x4C, 0x00}) && !measure(1, {0x21, 0x05, 0x3A, 0x4C, 0x00}),
+          "通信が失敗なら、形が正しくても使わない");
 }
 
 }  // namespace

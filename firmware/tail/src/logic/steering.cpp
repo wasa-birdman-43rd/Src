@@ -82,7 +82,9 @@ void Steering::on_servo_reply(int index, std::optional<int> position) {
     if (!starting && !recovered) return;
     axis.position = static_cast<float>(*position);
     axis.position_known = true;
-    if (axis.phase != AxisPhase::kWaiting) axis.phase = AxisPhase::kCatchUp;
+    // 速さを制限する段階へ移す。トリムへ戻す途中なら、戻す時間を数え直さない。
+    if (axis.phase == AxisPhase::kNormal) axis.phase = AxisPhase::kCatchUp;
+    if (axis.phase == AxisPhase::kReturning) axis.phase = AxisPhase::kAtTrim;
 }
 
 bool Steering::on_stick(const StickCommand& command, TimeUs received_at) {

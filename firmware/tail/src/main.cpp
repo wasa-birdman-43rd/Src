@@ -31,6 +31,7 @@ RTC_NOINIT_ATTR core::Sealed<tail::RetainedState> retained;  // 再起動で消�
 constexpr int kServoId[core::kAxisCount] = {0, 1};
 
 // 電源を入れてから最初の通信まで待つ時間。この間、信号線をHIGHに保つ（ICSマニュアル p.11）。
+// サーボの電源が基板より後に入ると守れないので、サーボの設定でPWMINHを1にしておく。
 constexpr core::TimeUs kServoPowerUpUs = 500'000;
 
 // 操舵のタスクが書き、USBの応答とLEDに使う。
