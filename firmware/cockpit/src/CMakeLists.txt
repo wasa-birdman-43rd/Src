@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.cpp"
+    SRCS "main.cpp" "logic/input_monitor.cpp" "logic/steering.cpp" "logic/trim.cpp"
     INCLUDE_DIRS "." "../../common"
     PRIV_REQUIRES esp_driver_gpio esp_app_format
 )

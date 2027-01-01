@@ -5,18 +5,12 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "check.hpp"
 #include "logic/steering.hpp"
 
 namespace {
 
 using namespace tail;
-
-int failures = 0;
-
-void check(bool ok, const char* what) {
-    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    if (!ok) ++failures;
-}
 
 constexpr TimeUs kPeriod = 10'000;  // 操舵の周期
 

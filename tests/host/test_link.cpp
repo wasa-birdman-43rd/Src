@@ -1,0 +1,292 @@
+// CockpitとTailの判断の処理をつなぎ、片方と両方の再起動、通信の途絶、操縦桿の故障を確かめる。
+//
+// 間のCANは、値をそのまま渡す模型で代用する。IDとペイロードは未凍結なので含まない。
+#include <cstdlib>
+#include <deque>
+#include <memory>
+
+#include "../../firmware/tail/src/logic/steering.hpp"
+#include "check.hpp"
+#include "cockpit_rig.hpp"
+
+namespace {
+
+using core::kAxisCount;
+using core::kElevator;
+using core::kRudder;
+using core::TimeUs;
+
+constexpr tail::Settings kTailSettings = {{
+    {7500, 6300, 8700, 1, 1000, 1000, 0, 0},
+    {8000, 6000, 9800, -1, 400, 500, 1300, 1000},
+}};
+constexpr int kFastestStep[kAxisCount] = {1200 / 30 + 2, 2000 / 30 + 2};  // 制限中の10 msの移動量
+
+struct Aircraft {
+    std::unique_ptr<rig::Cockpit> cockpit;
+    cockpit::Trim trim;
+    std::optional<std::int16_t> trim_value;
+    bool up = false, down = false;
+
+    core::Sealed<tail::RetainedState> retained{};
+    std::unique_ptr<tail::Steering> tail;
+    int servo[kAxisCount] = {7500, 8000};
+    int largest_step[kAxisCount] = {};
+    bool outside = false;
+
+    double position[kAxisCount] = {0.5, 0.5};
+    TimeUs now = 0;
+    TimeUs cockpit_up_at = 0, tail_up_at = 0;
+    bool cockpit_warm = false, tail_warm = false;
+    std::function<bool()> lost = [] { return false; };  // trueなら、そのフレームは届かない
+    int delay_ms = 0;
+
+    struct Frame {
+        TimeUs at;
+        std::function<void()> deliver;
+    };
+    std::deque<Frame> wire;
+
+    void send(std::function<void()> deliver) {
+        if (!lost()) wire.push_back({now + delay_ms * 1000, std::move(deliver)});
+    }
+
+    void start_cockpit() {
+        cockpit = std::make_unique<rig::Cockpit>(rig::make_settings(), cockpit_warm, now);
+        cockpit->now = now;
+        for (int i = 0; i < kAxisCount; ++i) cockpit->stick[i] = Joystick(position[i]);
+        cockpit->each_send = [this](const std::optional<cockpit::StickFrame>& f) {
+            if (f) {
+                send([this, f = *f] {
+                    if (!tail) return;
+                    tail->on_stick({{f.stick[0], f.stick[1]}, {f.valid[0], f.valid[1]}, f.sequence},
+                                   now);
+                });
+            }
+            if (trim_value) {
+                send([this, t = *trim_value] {
+                    if (tail) tail->on_trim({{0, t}});
+                });
+            }
+        };
+        trim = {};
+        trim.begin(cockpit::kDefaultTrim, now);
+        trim_value.reset();
+    }
+    void start_tail() {
+        tail = std::make_unique<tail::Steering>(retained);
+        tail->begin(kTailSettings, tail_warm, now);
+        for (int i = 0; i < kAxisCount; ++i) tail->on_measured_position(i, servo[i]);
+    }
+    void stop_cockpit(int ms, bool warm) {
+        cockpit.reset();
+        trim_value.reset();
+        cockpit_up_at = now + ms * 1000;
+        cockpit_warm = warm;
+    }
+    void stop_tail(int ms, bool warm) {
+        tail.reset();
+        tail_up_at = now + ms * 1000;
+        tail_warm = warm;
+    }
+
+    void tick() {
+        now += 1000;
+        const auto ms = now / 1000;
+        if (!cockpit && now >= cockpit_up_at) start_cockpit();
+        if (!tail && now >= tail_up_at) start_tail();
+        if (cockpit) {
+            for (int i = 0; i < kAxisCount; ++i) cockpit->stick[i].position = position[i];
+            cockpit->now = now - 1000;
+            cockpit->tick();
+            if (ms % 5 == 0) trim_value = trim.step(up, down, now);
+        }
+        if (tail && ms % 100 == 0) {  // Tailが持っているトリムを、10 Hzで知らせる
+            const bool valid = tail->trim_source() == tail::TrimSource::kReceived;
+            const std::int16_t value =
+                valid ? tail->trim(kElevator) : kTailSettings.axis[kElevator].launch_trim;
+            send([this, value] {
+                if (cockpit) trim.on_readback(value, true);
+            });
+        }
+        while (!wire.empty() && wire.front().at <= now) {
+            wire.front().deliver();
+            wire.pop_front();
+        }
+        if (tail && ms % 10 == 0) {
+            const tail::Output output = tail->step(now);
+            for (int i = 0; i < kAxisCount; ++i) {
+                if (!output.position[i]) continue;
+                const int next = *output.position[i];
+                const tail::AxisSettings& s = kTailSettings.axis[i];
+                outside |= next < s.lower || next > s.upper;
+                largest_step[i] = std::max(largest_step[i], std::abs(next - servo[i]));
+                servo[i] = next;
+            }
+        }
+    }
+    void run(int ms) {
+        for (int i = 0; i < ms; ++i) tick();
+    }
+    void move(int axis, double to) {
+        while (position[axis] != to) {
+            const double left = to - position[axis];
+            position[axis] =
+                std::abs(left) <= 0.015 ? to : position[axis] + std::copysign(0.015, left);
+            tick();
+        }
+    }
+    bool gentle() const {
+        return largest_step[0] <= kFastestStep[0] && largest_step[1] <= kFastestStep[1];
+    }
+    void forget() { largest_step[0] = largest_step[1] = 0; }
+    bool at(int rudder, int elevator) const {
+        return std::abs(servo[0] - rudder) <= 3 && std::abs(servo[1] - elevator) <= 3;
+    }
+};
+
+// 巡航中：操縦桿を両方倒し、トリムを発進時の1000から変えてある。
+Aircraft cruise(int presses = 20) {
+    Aircraft a;
+    a.run(1500);
+    for (int i = 0; i < presses; ++i) {
+        a.up = true;
+        a.run(100);
+        a.up = false;
+        a.run(50);
+    }
+    a.move(kRudder, 1);
+    a.move(kElevator, 0);
+    a.run(1500);
+    a.forget();
+    return a;
+}
+
+// エレベーターの位置。操縦桿の指令（＋で400目盛りの8割）とトリムから決まる。
+int elevator_at(int trim, int stick_ticks) { return 8000 - (trim * 1300 / 10000 + stick_ticks); }
+
+void test_normal() {
+    Aircraft a;
+    a.run(1500);
+    check(a.at(7500, elevator_at(1000, 0)), "電源投入の後、発進時のトリムの位置になる");
+    a.move(kRudder, 1);
+    a.move(kElevator, 0);  // 向きが逆なので、＋の端
+    a.run(1000);
+    check(a.at(8500, elevator_at(1000, 320)), "操縦桿の端で、設定した範囲の端まで動く");
+    a.up = true;
+    a.run(100);
+    a.up = false;
+    a.run(100);
+    check(a.at(8500, elevator_at(1150, 320)), "トリムのボタンが舵に届く");
+}
+
+void test_restarts() {
+    bool gentle = true, inside = true, arrived = true, trim_kept = true;
+    int cases = 0;
+    for (const int who : {1, 2, 3}) {  // 1：Cockpit、2：Tail、3：両方
+        for (const bool warm : {false, true}) {
+            for (const int outage : {100, 250, 800, 3000}) {
+                for (const int offset : {0, 7, 13, 50, 95}) {
+                    Aircraft a = cruise();
+                    a.run(offset);
+                    a.forget();
+                    if (who & 1) a.stop_cockpit(outage, warm);
+                    if (who & 2) a.stop_tail(outage, warm);
+                    a.run(outage + 3000);
+                    gentle &= a.gentle();      // この後は操縦桿を速く動かすので、数えない
+                    if ((who & 1) && !warm) {  // 中立に戻すまでは、トリムの位置で待つ
+                        const int trim = who == 3 ? 1000 : 4000;
+                        arrived &= a.at(7500, elevator_at(trim, 0));
+                        a.move(kRudder, 0.5);
+                        a.move(kElevator, 0.5);
+                        a.run(700);
+                        a.move(kRudder, 1);
+                        a.move(kElevator, 0);
+                        a.run(1500);
+                    }
+                    trim_kept &= a.trim_value == (who == 3 ? 1000 : 4000);
+                    arrived &= a.at(8500, elevator_at(*a.trim_value, 320));
+                    inside &= !a.outside;
+                    ++cases;
+                }
+            }
+        }
+    }
+    std::printf("     %d通り\n", cases);
+    check(gentle, "どちらが再起動しても、舵が制限より速く動かない");
+    check(trim_kept, "片方の再起動ではトリムを保ち、両方なら発進時のトリムに戻る");
+    check(arrived, "再起動の後、操縦桿のとおりに戻る");
+    check(inside, "上下限を外れない");
+}
+
+void test_warm_restart_time() {
+    Aircraft a = cruise();
+    a.stop_cockpit(800, true);
+    a.run(800);
+    int ms = 0;
+    while (!a.at(8500, elevator_at(4000, 320)) && ms < 3000) {
+        a.tick();
+        ++ms;
+    }
+    std::printf("     Cockpitの起動から%d ms\n", ms);
+    check(ms < 1000, "内蔵WDTの再起動の後、操縦桿を離さなくても1 s以内に舵が戻る");
+}
+
+void test_bad_link() {
+    unsigned random = 7;
+    bool same = true;
+    for (const int delay : {0, 3, 15}) {
+        Aircraft a = cruise();
+        a.delay_ms = delay;
+        a.lost = [&] {
+            random = random * 1103515245 + 12345;
+            return (random >> 16) % 10 < 3;
+        };
+        for (int i = 0; i < 20'000; ++i) {
+            a.tick();
+            same &= a.at(8500, elevator_at(4000, 320));
+        }
+    }
+    check(same, "3割のフレームが消えても、遅れても、舵が動かない");
+
+    Aircraft a = cruise();
+    a.lost = [] { return true; };
+    a.run(1500);
+    const bool returned = a.at(7500, elevator_at(4000, 0));
+    a.lost = [] { return false; };
+    a.run(1000);
+    check(returned && a.at(8500, elevator_at(4000, 320)) && a.gentle(),
+          "途絶したらトリムの位置へ戻り、通信が戻れば追いつく");
+}
+
+void test_stick_fault() {
+    bool gentle = true, arrived = true;
+    for (int w = 1; w < static_cast<int>(Wiring::kCount); ++w) {
+        for (const int axis : {kRudder, kElevator}) {
+            Aircraft a = cruise();
+            a.move(axis, 0.7);
+            a.run(1000);
+            a.forget();
+            const int other = a.servo[1 - axis];
+            a.cockpit->stick[axis].wiring = static_cast<Wiring>(w);
+            a.run(2000);
+            gentle &= a.largest_step[axis] <= (axis == kRudder ? 16 : 8);
+            arrived &=
+                std::abs(a.servo[axis] - (axis == kRudder ? 7500 : elevator_at(4000, 0))) <= 3;
+            arrived &= std::abs(a.servo[1 - axis] - other) <= 1;
+        }
+    }
+    check(arrived, "操縦桿の線の故障で、その軸だけがトリムの位置へ戻る");
+    check(gentle, "そのとき、0.7 sかけて滑らかに戻る");
+}
+
+}  // namespace
+
+int main() {
+    test_normal();
+    test_restarts();
+    test_warm_restart_time();
+    test_bad_link();
+    test_stick_fault();
+    return failures == 0 ? 0 : 1;
+}
