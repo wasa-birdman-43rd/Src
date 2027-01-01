@@ -72,9 +72,7 @@ struct Request {
         const std::string_view value = text(key);
         int result = 0;
         const auto read = std::from_chars(value.data(), value.data() + value.size(), result);
-        if (value.empty() || read.ec != std::errc{} || read.ptr != value.data() + value.size()) {
-            return std::nullopt;
-        }
+        if (read.ec != std::errc{} || read.ptr != value.data() + value.size()) return std::nullopt;
         return result;
     }
 };

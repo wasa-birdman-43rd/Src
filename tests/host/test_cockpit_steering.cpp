@@ -656,21 +656,20 @@ void test_adc_faults() {
 
     Settings recorded = make_settings();
     recorded.self_test_a = static_cast<std::uint16_t>(a + 300);
-    recorded.self_test_b = static_cast<std::uint16_t>(b - 300);
-    Cockpit narrow(recorded);
-    narrow.disturb = [&](AdcCycle& cycle) { cycle.code[kSelfTestA] += 300; };
-    narrow.run(600);
-    const bool rejected = narrow.is(AxisPhase::kFault);
-    narrow.disturb = [&](AdcCycle& cycle) {
-        cycle.code[kSelfTestA] += 300;
-        cycle.code[kSelfTestB] -= 300;
+    recorded.self_test_b = static_cast<std::uint16_t>(b + 300);
+    const auto works_with = [&recorded](int shift_a, int shift_b) {
+        Cockpit cockpit(recorded);
+        cockpit.disturb = [=](AdcCycle& cycle) {
+            cycle.code[kSelfTestA] += shift_a;
+            cycle.code[kSelfTestB] += shift_b;
+        };
+        cockpit.run(600);
+        return cockpit.is(AxisPhase::kActive);
     };
-    narrow.run(1000);
-    check(rejected && narrow.is(AxisPhase::kActive), "自己診断を記録した後は、記録値と比べる");
+    check(works_with(300, 300) && !works_with(0, 300) && !works_with(300, 0),
+          "自己診断を記録した後は、記録値と比べる");
     recorded.self_test_a = recorded.self_test_b = 30000;
-    Cockpit strange(recorded);
-    strange.run(600);
-    check(strange.is(AxisPhase::kActive), "設計値から大きく外れた記録は使わない");
+    check(works_with(0, 0), "設計値から大きく外れた記録は使わない");
 }
 
 void test_stall() {
