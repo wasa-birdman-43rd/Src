@@ -17,3 +17,6 @@ CONFIG_RTC_CLK_SRC_INT_RC=y
 # 1 tick＝1 ms。ADCのSPI転送のタイムアウトに使う（同 §8.7）
 CONFIG_FREERTOS_HZ=1000
 CONFIG_SPI_MASTER_IN_IRAM=y
+
+# 内蔵のタスクWDTは、操舵のタスクだけを見張る設定で、アプリから始める
+CONFIG_ESP_TASK_WDT_INIT=n
