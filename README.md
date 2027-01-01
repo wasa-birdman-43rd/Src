@@ -2,7 +2,7 @@
 
 操舵基板（Cockpit・Tail）と計測基板のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。PCからUSBで、基板の種類、版、状態を読めます。ADC、CAN、サーボの通信は未実装です。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
+> **現在の状態（2027-01-01）**：舵はまだ動きません。起動すると、保存した設定を読み、操舵の判断の一部を10 msごとに動かし、止まったら再起動するように内蔵と外部のウォッチドッグで見張ります。Tailはサーボと通信し、舵の位置を読みます。PCからUSBで、基板の種類、版、状態を読めます。ADCとCANは未実装なので、舵を動かす指令はまだ出ません。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、実機では何も確認していません。計測基板の状態は[下の節](#計測基板)にあります。
 
 人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
@@ -24,9 +24,10 @@
 | `firmware/common/partitions.csv` | フラッシュの区画。全基板で共通 |
 | `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
+| `firmware/tail/src/drivers/ics_uart.hpp` | サーボとの1本線の通信（ICS）。送受信の切替えを含む |
 | `firmware/measurement/src/logic/` | 計測基板のセンサーの手順と、記録の形式。ハードウェアに依存せず、PC上で試験する |
 | `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、設定の保存、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、サーボとの通信の中身、設定の保存、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
 | `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む |
 | `tools/measurement_log.py` | 計測基板のmicroSDの記録をCSVに変換する |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
@@ -69,7 +70,7 @@ python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に�
 python tools/board_usb.py COM5 status
 ```
 
-`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。舵の状態、電圧、電流は未実装なので、まだ出ません。
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。電圧と電流は未実装なので、まだ出ません。
 
 ### 版の記録と設定の変更
 

@@ -22,6 +22,7 @@ SANITIZE = [] if os.name == "nt" else ["-fsanitize=address,undefined", "-fno-san
 # ハードウェアに依存しない処理の試験。(説明, 試験, 使う基板の処理)
 LOGIC_TESTS = [
     ("Tailの操舵の判断", "test_tail_steering.cpp", ["tail"]),
+    ("サーボとの通信", "test_ics.cpp", ["tail"]),
     ("Cockpitの操舵の判断", "test_cockpit_steering.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
