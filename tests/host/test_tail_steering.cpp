@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "check.hpp"
 #include "logic/steering.hpp"
@@ -26,6 +27,7 @@ constexpr float kMaxStep[kAxisCount] = {1200.0f / 30, 2000.0f / 30};  // 制限�
 struct World {
     core::Sealed<RetainedState> retained{};
     int servo[kAxisCount] = {7500, 8000};
+    bool servo_powered[kAxisCount] = {true, true};
     TimeUs now = 0;
 };
 
@@ -44,13 +46,15 @@ struct Tail {
     bool sent = false;
     bool left_limits = false;
     bool restart_required = false;
+    bool can_read_servo;  // falseなら、指令は届くが、返信が届かない
+    bool servo_was_powered[kAxisCount] = {true, true};
 
     Tail(World& w, bool warm, const std::optional<Settings>& settings = kSettings,
-         bool can_read_servo = true)
-        : world(w), steering(w.retained) {
+         bool servo_replies = true)
+        : world(w), steering(w.retained), can_read_servo(servo_replies) {
         steering.begin(settings, warm, w.now);
         for (int i = 0; i < kAxisCount && can_read_servo; ++i) {
-            steering.on_measured_position(i, w.servo[i]);
+            steering.on_servo_reply(i, w.servo[i]);
         }
     }
 
@@ -67,6 +71,11 @@ struct Tail {
             const Output output = steering.step(world.now);
             restart_required |= output.restart_required;
             for (int i = 0; i < kAxisCount; ++i) {
+                const bool powered = world.servo_powered[i];
+                steering.on_servo_reply(
+                    i, powered && can_read_servo ? std::optional(world.servo[i]) : std::nullopt);
+                // 電源が戻った最初の周期は、返信だけがあり、まだ動いていない。
+                if (!std::exchange(servo_was_powered[i], powered) || !powered) continue;
                 if (!output.position[i]) continue;
                 sent = true;
                 const int position = *output.position[i];
@@ -254,7 +263,7 @@ void test_rejected_commands() {
     World frozen;
     Steering tail(frozen.retained);
     tail.begin(kSettings, false, 0);
-    for (int i = 0; i < kAxisCount; ++i) tail.on_measured_position(i, frozen.servo[i]);
+    for (int i = 0; i < kAxisCount; ++i) tail.on_servo_reply(i, frozen.servo[i]);
     tail.on_trim({{0, 0}});
     for (TimeUs now = 0; now <= 400'000; now += kPeriod) {
         tail.on_stick({{0, 0}, {true, true}, 7}, now);
@@ -310,6 +319,16 @@ void test_restart() {
     }
     {
         World w = saved;
+        w.servo[kElevator] = 7720 + 300;  // 風で遅れている
+        Cockpit no_trim = cockpit;
+        no_trim.trim_alive = false;
+        Tail first(w, true);
+        Tail second(w, true);
+        second.run(no_trim, 20'000);
+        check(at(w, 8500, 7720), "続けて再起動しても、返信より残した値を使う");
+    }
+    {
+        World w = saved;
         w.retained.crc ^= 1;
         Tail tail(w, true, kSettings, false);
         tail.run(cockpit, 1'000'000);
@@ -333,6 +352,73 @@ void test_restart() {
         check(tail.steering.needs_position(kRudder) &&
                   tail.steering.trim_source() == TrimSource::kUnknown,
               "電源投入では、残した値を使わない");
+    }
+}
+
+void test_servo_reply() {
+    {
+        World world;
+        Cockpit cockpit;
+        cockpit.alive = false;
+        Tail tail(world, false);
+        tail.run(cockpit, 1'000'000);
+        RetainedState state;
+        check(!tail.sent && world.retained.open(state) && state.position_valid == 0,
+              "読んだだけの位置は、再起動の後に使わない");
+        world.servo[kRudder] = 6900;
+        world.servo[kElevator] = 8600;
+        tail.run(cockpit, 10'000);
+        cockpit.alive = true;
+        tail.run(cockpit, 1'000'000);
+        check(at(world, 7500, 8000) && tail.moved_gently(),
+              "動かし始める前に手で動かされても、そこから制限して動く");
+    }
+    {
+        World world;
+        Cockpit cockpit;
+        Tail tail(world, false);
+        tail.run(cockpit, 1'000'000);
+        tail.can_read_servo = false;
+        tail.run(cockpit, 40'000);
+        tail.can_read_servo = true;
+        tail.run(cockpit, 10'000);
+        check(tail.both(AxisPhase::kNormal), "4回までの抜けでは、動きを変えない");
+        tail.can_read_servo = false;
+        tail.run(cockpit, 50'000);
+        const bool found = tail.steering.servo_fault(kRudder);
+        cockpit.stick.stick[kRudder] = 10000;
+        tail.run(cockpit, 1'000'000);
+        check(found && at(world, 8500, 8000), "5回続けて返信が無ければ異常とし、指令は送り続ける");
+        tail.can_read_servo = true;
+        tail.run(cockpit, 10'000);
+        check(!tail.steering.servo_fault(kRudder), "返信が戻れば、異常を解く");
+
+        cockpit.alive = false;
+        for (int i = 0; i < 17; ++i) {
+            tail.can_read_servo = false;
+            tail.run(cockpit, 50'000);
+            tail.can_read_servo = true;
+            tail.run(cockpit, 10'000);
+        }
+        check(at(world, 7500, 8000), "途絶の間に返信がほとんど抜けても、トリムの位置に着く");
+    }
+    {
+        World world;
+        Cockpit cockpit;
+        Tail tail(world, false);
+        cockpit.stick.stick[kRudder] = 10000;
+        tail.run(cockpit, 1'000'000);
+        world.servo_powered[kElevator] = false;
+        tail.run(cockpit, 200'000);
+        check(tail.steering.servo_fault(kElevator) && !tail.steering.servo_fault(kRudder) &&
+                  tail.steering.phase(kRudder) == AxisPhase::kNormal,
+              "片方のサーボの電源が切れても、もう片方は変わらない");
+        world.servo[kElevator] = 6500;
+        world.servo_powered[kElevator] = true;
+        tail.forget_steps();
+        tail.run(cockpit, 1'000'000);
+        check(at(world, 8500, 8000) && tail.moved_gently(),
+              "サーボの電源が戻ったら、そのときの位置から制限して動く");
     }
 }
 
@@ -439,6 +525,7 @@ int main() {
     test_invalid_axis();
     test_rejected_commands();
     test_restart();
+    test_servo_reply();
     test_trim_estimate();
     test_restart_sweep();
     test_late_step();

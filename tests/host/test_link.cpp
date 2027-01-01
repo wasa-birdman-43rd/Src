@@ -76,7 +76,7 @@ struct Aircraft {
     void start_tail() {
         tail = std::make_unique<tail::Steering>(retained);
         tail->begin(kTailSettings, tail_warm, now);
-        for (int i = 0; i < kAxisCount; ++i) tail->on_measured_position(i, servo[i]);
+        for (int i = 0; i < kAxisCount; ++i) tail->on_servo_reply(i, servo[i]);
     }
     void stop_cockpit(int ms, bool warm) {
         cockpit.reset();
