@@ -51,8 +51,8 @@ test('区域：早めの知らせは45 s前から出し、近いだけでは言�
     const z = new Core.Zone(flat, limit);
     for (let t = 0, y = 3000; y < 4650; t += 0.1, y += 0.7) {
       const v = { now: t, link: true, pos: [0, y], track: 0, gs: 7 };
-      const at = z.update(v);
-      const say = Core.notice(v, at, 'ahead', z.ahead);
+      const danger = z.update(v);
+      const say = Core.notice(v, danger, 'ahead', z.ahead);
       if (say) return { left: (4650 - y) / 7, say };
     }
     return null;

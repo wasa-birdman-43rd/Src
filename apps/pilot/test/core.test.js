@@ -374,12 +374,12 @@ test('全体の地図：自機がどこにいても、出す範囲に入る', ()
 });
 
 test('知らせ：禁止区域、受信なし、位置なしを出し、何もなければ出さない', () => {
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'inside', false).word, '禁止区域の中');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', true).word, '禁止区域が近い');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', false), null, '選んでいなければ、近いだけでは出さない');
-  assert.equal(Core.notice({ link: false, pos: null }, '', true).word, '受信なし');
-  assert.equal(Core.notice({ link: true, pos: null }, '', true).word, '位置なし');
-  assert.equal(Core.notice({ link: true, pos: [0, 0] }, '', true), null);
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'inside', 'inside').word, '禁止区域の中');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', 'early').word, '禁止区域が近い');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, 'near', 'inside'), null, '選んでいなければ、近いだけでは出さない');
+  assert.equal(Core.notice({ link: false, pos: null }, '', 'early').word, '受信なし');
+  assert.equal(Core.notice({ link: true, pos: null }, '', 'early').word, '位置なし');
+  assert.equal(Core.notice({ link: true, pos: [0, 0] }, '', 'early'), null);
 });
 
 // ---- 湖岸までの距離 ----

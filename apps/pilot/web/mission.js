@@ -12,7 +12,6 @@
   const G = 9.8;
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const ease = (x) => clamp(x, 0, 1) ** 2 * (3 - 2 * clamp(x, 0, 1)); // 0から1へ、なめらかに
-  const side = (a) => Core.norm360(a + 180) - 180; // -180から180度に直す
 
   const PLAN = {
     clock: 7.5, // 発進の準備を始める時刻 [時]
@@ -48,9 +47,7 @@
     set(key) {
       this.begin(key);
       if (key === 'plan') return;
-      const plan = new Mission(this.site, 'plan');
-      while (!plan.events.splash && plan.t < 3000) plan.step(0.1);
-      const e = plan.events;
+      const e = Mission.whole(this.site).events;
       const at = { planTurn: e.turn - 25, planTired: e.tired - 30, planEnd: e.splash - 60 }[key];
       while (this.t < at) {
         this.step(0.1);
@@ -59,13 +56,47 @@
       this.from = this.t;
     }
 
+    // 発進の準備から着水まで、通しで飛ばす。eachは、0.1 s進めるごとに呼ぶ
+    static whole(site, each = () => {}) {
+      const plan = new Mission(site, 'plan');
+      while (!plan.events.splash && plan.t < 3000) {
+        plan.step(0.1);
+        each(plan);
+      }
+      return plan;
+    }
+
     begin(key) {
-      const { toXY } = this.site.proj;
-      const base = toXY(this.site.venue.base);
-      Object.assign(this, { scene: { key, name: '', at: 0 }, t: 0, seq: 0, turn: 0, marks: 0, done: false, before: [], helm: 0, lift: 0, climb: 0, rate: 0, pull: 0, from: 0 });
-      Object.assign(this, { base, pylon: Core.move(base, PLAN.out, PLAN.far), p: base, psi: PLAN.out, track: PLAN.out, speed: 0, gs: 0, alt: 0.5, power: 0, left: PLAN.reserve, spent: 0, bank: 0, air: null, nose: 0, gear: 'wait', events: {} });
+      const base = this.site.start.at;
+      const pylon = Core.move(base, PLAN.out, PLAN.far); // 回るパイロン
+      Object.assign(this, { scene: { key }, t: 0, seq: 0, marks: 0, done: false, before: [], from: 0, base, pylon });
+      Object.assign(this, {
+        phase: 'wait', // 段階。wait（待つ）、run（台の上を走る）、out（行き）、turn（パイロンを回る）、home（帰り）、water（着水した後）
+        events: {}, // 出来事の時刻 [s]
+        // 位置と動き。角度は度、長さはm、速さはm/s
+        p: base,
+        psi: PLAN.out, // 機首の向き
+        track: PLAN.out, // 進んでいる向き
+        speed: 0, // 対気速度
+        gs: 0,
+        alt: 0.5,
+        climb: 0,
+        nose: 0, // 前後の傾き
+        bank: 0, // 左右の傾き [rad]
+        turn: 0, // 曲がっている速さ [度/s]
+        rate: 0, // 曲げたい速さ [度/s]
+        air: null, // 1つ前の風
+        // 舵 [%]
+        helm: 0, // ラダーの実位置
+        pull: 0, // エレベーターの入力
+        lift: 0, // エレベーターの実位置
+        // 体力。まっすぐ飛ぶのに要る力を1とする
+        power: 0, // 出している力
+        reserve: PLAN.reserve, // 続けて出せる力を超えて使える、残り [s]
+        tiredFor: 0, // 使い切ってからの時間 [s]
+      });
       // 会場の設定でパイロンの位置を替えても、この架空のフライトでは、回る点を出す
-      this.pins = [this.pylon, Core.move(base, ...PLAN.other)].map((at, i) => ({ name: `パイロン${i + 1}`, at }));
+      this.pins = [pylon, Core.move(base, ...PLAN.other)].map((at, i) => ({ name: `パイロン${i + 1}`, at }));
       // ボートは、発進の邪魔にならない横で待つ
       this.boat = Core.move(Core.move(base, PLAN.out, 110), PLAN.out + 90, 45);
       this.boatV = [0, 0];
@@ -83,30 +114,31 @@
     step(dt) {
       this.t += dt;
       this.blow();
-      if (this.gear === 'wait' || this.gear === 'run') this.roll0(dt);
-      else if (this.gear === 'water') this.float(dt);
+      if (this.phase === 'wait' || this.phase === 'run') this.takeoff(dt);
+      else if (this.phase === 'water') this.float(dt);
       else this.fly(dt);
       this.follow(dt);
     }
 
-    mark1(name) {
+    // 出来事の時刻を残す。2回目からは変えない
+    note(name) {
       this.events[name] ??= this.t;
     }
 
     // 台の上。走り出すまでは止まっている
-    roll0(dt) {
-      if (this.gear === 'wait' && this.t >= PLAN.wait) this.gear = 'run';
+    takeoff(dt) {
+      if (this.phase === 'wait' && this.t >= PLAN.wait) this.phase = 'run';
       this.speed = Math.max(0, this.gs - this.along()); // 向かい風の分だけ、走る速さより大きい
-      if (this.gear === 'wait') return;
-      this.mark1('run');
+      if (this.phase === 'wait') return;
+      this.note('run');
       this.gs += 1.6 * dt;
       this.p = Core.move(this.p, this.psi, this.gs * dt);
       this.power = 1;
       if (this.t < PLAN.wait + PLAN.run) return;
-      this.gear = 'out';
+      this.phase = 'out';
       this.alt = PLAN.deck;
       this.air = this.wind;
-      this.mark1('launch');
+      this.note('launch');
     }
 
     // 風の、機首の向きの成分 [m/s]。追い風が正
@@ -123,51 +155,70 @@
       return 0.5 * x ** 3 + ((0.62 * near) / x) * n * n;
     }
 
+    // パイロンの手前では旋回へ、発進位置を向いたら帰りへ、段階を進める
+    advance() {
+      if (this.phase === 'out') {
+        const out = Core.dist(this.p, this.base);
+        this.ahead = PLAN.far - out * Math.cos((Core.bearing(this.base, this.p) - PLAN.out) * RAD); // パイロンの真横までの残り [m]
+        if (this.ahead < 5) this.phase = 'turn';
+      }
+      if (this.phase === 'turn') {
+        this.note('turn');
+        const home = Core.bearing(this.p, this.base);
+        if (this.t - this.events.turn > 20 && Math.abs(Core.norm180(home - this.track)) < 12) {
+          this.phase = 'home';
+          this.note('home');
+        }
+      }
+    }
+
     // 目ざす進路
-    aim() {
-      const out = Core.dist(this.p, this.base);
-      if (this.gear === 'out') {
+    course() {
+      if (this.phase === 'out') {
         // パイロンの右を通る線に乗る
         const gate = Core.move(this.pylon, PLAN.out + 90, PLAN.round);
-        const left = PLAN.far - out * Math.cos((Core.bearing(this.base, this.p) - PLAN.out) * RAD); // パイロンの真横までの残り
-        if (left < 5) this.gear = 'turn';
-        else return left < 60 ? PLAN.out : Core.bearing(this.p, gate);
+        return this.ahead < 60 ? PLAN.out : Core.bearing(this.p, gate);
       }
-      if (this.gear === 'turn') {
-        this.mark1('turn');
-        const from = Core.bearing(this.pylon, this.p);
-        const home = Core.bearing(this.p, this.base);
-        if (this.t - this.events.turn > 20 && Math.abs(side(home - this.track)) < 12) {
-          this.gear = 'home';
-          this.mark1('home');
-        } else return from - 90 - clamp((Core.dist(this.pylon, this.p) - PLAN.round) * 0.5, -35, 35);
-      }
+      if (this.phase === 'turn') return Core.bearing(this.pylon, this.p) - 90 - clamp((Core.dist(this.pylon, this.p) - PLAN.round) * 0.5, -35, 35);
       return Core.bearing(this.p, this.base);
     }
 
     fly(dt) {
-      // 向き
-      const sway = (this.gear === 'turn' ? 2 : 5) * this.wave(41, 17);
-      this.rate = clamp(side(this.aim() + sway - this.track) * 0.35, -4.6, 4.6);
+      this.steer(dt);
+      this.work(dt);
+      this.drift(dt);
+      if (this.alt > 0.15) return;
+      this.note('splash');
+      Object.assign(this, { phase: 'water', alt: 0, done: true, climb: 0, rate: 0, pull: 0 });
+    }
+
+    // 向きと、左右の傾き
+    steer(dt) {
+      const sway = (this.phase === 'turn' ? 2 : 5) * this.wave(41, 17); // 段階を進める前に決める
+      this.advance();
+      this.rate = clamp(Core.norm180(this.course() + sway - this.track) * 0.35, -4.6, 4.6);
       if (this.t - this.events.launch < 6) this.rate *= 0.3; // 加速するまでは大きく曲げない
       this.turn += (this.rate - this.turn) * Math.min(1, dt / 1.5);
       this.psi = Core.norm360(this.psi + this.turn * dt);
       this.bank = Math.atan((this.speed * this.turn * RAD) / G);
       this.helm += (this.rate * 10 - this.helm) * Math.min(1, dt / 0.3);
+    }
 
+    // 体力、速さ、高さ
+    work(dt) {
       // 風が変わると、機体の勢いの分だけ対気速度が変わる。一定の風の中で向きを変えても、変わらない
       this.speed -= 0.7 * this.along([0, 1].map((i) => this.wind[i] - this.air[i]));
       this.air = this.wind;
 
       // 出せる力。続けて出せる力を超えると残りが減り、使い切ると、しだいに出なくなる
-      if (this.left <= 0) this.mark1('tired'); // 一度使い切ったら戻らない
+      if (this.reserve <= 0) this.note('tired'); // 一度使い切ったら戻らない
       const tired = 'tired' in this.events;
-      if (tired) this.spent += dt;
-      const most = tired ? Math.max(0.35, PLAN.steady - 0.0022 * this.spent) : 1.5;
+      if (tired) this.tiredFor += dt;
+      const most = tired ? Math.max(0.35, PLAN.steady - 0.0022 * this.tiredFor) : 1.5;
 
       // 高度を保つのに要る力と、出せる力の差だけ、上がるか沈む。足りないと、速さを落としてねばる
       const high = this.alt > PLAN.alt + 1;
-      const want = clamp((PLAN.alt - this.alt) * 0.25, this.speed < 7.3 ? -1.1 : -0.25, 0.2) // 速さがついたら、浅く滑空する;
+      const want = clamp((PLAN.alt - this.alt) * 0.25, this.speed < 7.3 ? -1.1 : -0.25, 0.2); // 速さがついたら、浅く滑空する
       const aimV = high ? 7.9 : tired ? 6.5 : PLAN.cruise;
       let a = clamp((aimV - this.speed) * 0.5, -0.3, 1.4);
       const need = this.need();
@@ -177,30 +228,23 @@
       const climb = (this.power - need) * PLAN.sink - (this.speed * a) / G;
       if (climb > want && high) a += Math.min(0.5, ((climb - want) * G) / this.speed); // 余った分は速さに替える
       this.speed += a * dt;
-      const lift = (this.power - need) * PLAN.sink - (this.speed * a) / G + 0.06 * this.wave(11, 4.3); // 最後の項は、上下の風
-      this.climb += (lift - this.climb) * Math.min(1, dt / 0.6);
+      const rise = (this.power - need) * PLAN.sink - (this.speed * a) / G + 0.06 * this.wave(11, 4.3); // 最後の項は、上下の風
+      this.climb += (rise - this.climb) * Math.min(1, dt / 0.6);
       this.alt += this.climb * dt;
-      this.left = clamp(this.left - (this.power - PLAN.steady) * dt, 0, PLAN.reserve);
+      this.reserve = clamp(this.reserve - (this.power - PLAN.steady) * dt, 0, PLAN.reserve);
 
       this.pull = clamp(-a * 25 + (this.climb < -0.05 && !high ? 12 : 0), -60, 60) + 9 * this.wave(3.1, 1.2);
       this.lift += (this.pull - this.lift) * Math.min(1, dt / 0.3);
-      if (this.alt < 3.5) this.mark1('level');
-      if (this.events.tired && this.alt < 1.5) this.mark1('low');
+      if (this.alt < 3.5) this.note('level');
+      if (tired && this.alt < 1.5) this.note('low');
+    }
 
-      // 横風には、発進してから3 sほどかけて流され始める
+    // 地面に対する動き。横風には、発進してから3 sほどかけて流され始める
+    drift(dt) {
       const slip = (1 - ease((this.t - this.events.launch) / 3)) * (this.wind[0] * Math.cos(this.psi * RAD) - this.wind[1] * Math.sin(this.psi * RAD));
       const [vx, vy] = Core.move(Core.move(this.wind, this.psi, this.speed), this.psi + 90, -slip);
       this.nose = Math.atan(this.climb / Math.max(3, this.speed)) / RAD + 2 + (PLAN.cruise - this.speed) * 2;
       this.move(dt, vx, vy);
-      if (this.alt > 0.15) return;
-      this.mark1('splash');
-      Object.assign(this, { gear: 'water', alt: 0, done: true, climb: 0, rate: 0, pull: 0 });
-    }
-
-    move(dt, vx, vy) {
-      this.p = [this.p[0] + vx * dt, this.p[1] + vy * dt];
-      this.gs = Math.hypot(vx, vy);
-      if (this.gs > 0.01) this.track = Core.norm360(Math.atan2(vx, vy) / RAD);
     }
 
     // 着水したあと。すぐに止まり、水に浮く
@@ -217,9 +261,9 @@
 
     // ボート。機体の右後ろ25 mほどを追う。追いこさず、速さは11 m/sまで
     follow(dt) {
-      const wet = this.gear === 'water';
+      const wet = this.phase === 'water';
       const ahead = Core.dist(this.base, this.boat) - Core.dist(this.base, this.p);
-      if (this.events.launch && ahead < -5) this.mark1('chase'); // 機体が通り過ぎてから追う
+      if (this.events.launch && ahead < -5) this.note('chase'); // 機体が通り過ぎてから追う
       const go = this.events.chase && !wet;
       const spot = Core.move(Core.move(this.p, this.track + 180, wet ? 8 : 23), this.track + 90, 10);
       const own = [this.gs * Math.sin(this.track * RAD), this.gs * Math.cos(this.track * RAD)];
@@ -237,25 +281,24 @@
     }
 
     roll() {
-      if (this.gear === 'water') return -12 * ease((this.t - this.events.splash) / 2); // 片方の翼が水につく
-      return this.gear === 'wait' || this.gear === 'run' ? 0.2 * this.wave(2.3, 0.9) : this.bank / RAD + 0.8 * this.wave(2.3, 0.9);
+      if (this.phase === 'water') return -12 * ease((this.t - this.events.splash) / 2); // 片方の翼が水につく
+      return this.phase === 'wait' || this.phase === 'run' ? 0.2 * this.wave(2.3, 0.9) : this.bank / RAD + 0.8 * this.wave(2.3, 0.9);
     }
 
     // 離れるほど、抜けるデータが増える。着水して5 sたつと、基板が水につかって止まる
     drops(seq) {
-      if (this.gear === 'water' && this.t - this.events.splash > 5) return true;
+      if (this.phase === 'water' && this.t - this.events.splash > 5) return true;
       return (seq * 0.618034) % 1 < clamp((Core.dist(this.p, this.boat) - 45) / 160, 0.01, 0.6);
     }
 
     gauge() {
-      const wet = this.gear === 'water';
-      const still = this.gear === 'wait';
-      const air = !wet && !still && this.gear !== 'run';
+      const wet = this.phase === 'water';
+      const still = this.phase === 'wait';
+      const air = !wet && !still && this.phase !== 'run';
       return {
         alt: wet ? null : air ? Math.max(0.25, this.alt + 0.08 * this.wave(5, 2.1)) : 0.5,
         rpm: still ? 0 : 92 * (0.4 * (this.speed / PLAN.cruise) + 0.6 * Math.sqrt(Math.max(0, this.power))) + (wet ? 0 : 2 * this.wave(4, 1.3)),
         pitch: wet ? this.nose + (-10 - this.nose) * ease((this.t - this.events.splash) / 1.5) : air ? this.nose + 0.5 * this.wave(3.1, 1.2) : 0,
-        pull: this.pull,
         trim: wet ? 8 : 8 * ease((this.t - 60) / 60),
         battery: 8.2 - 0.3 * (this.t / 1300),
         servo: 12.5 - 0.5 * (this.t / 1300),
@@ -283,7 +326,7 @@
   const missions = NAMES.map(([key, name]) => ({ key, name }));
   const makeDemo = (site, key) => (isMission(key) && site.venue.type === 'lake' ? new Mission(site, key) : new Demo(site, key));
 
-  const api = { Mission, makeDemo, missions };
+  const api = { Mission, PLAN, WIND, makeDemo, missions };
   if (node) module.exports = api;
   else Object.assign(root, api);
 })(typeof self === 'object' ? self : this);

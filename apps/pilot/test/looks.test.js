@@ -46,7 +46,7 @@ const play = (site, key, sec) => {
     d.step(0.1);
     for (const f of d.frames()) store.push(Frame.decode(f), i / 10);
     const v = store.read(i / 10);
-    const w = Core.notice(v, zone.update(v))?.word || '';
+    const w = Core.notice(v, zone.update(v), 'inside')?.word || '';
     if (words.at(-1) !== w) words.push(w);
   }
   return { d, words };
