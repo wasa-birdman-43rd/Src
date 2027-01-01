@@ -49,6 +49,7 @@
 
     // 10 mごとに出す。プラットホームの位置は仮。富士川には無い
     num('home', v.pos && session.home ? (Core.dist(v.pos, session.home) / 1000).toFixed(2) : '—');
+    num('flown', (session.flown / 1000).toFixed(2)); // 途切れても、そこまでの道のりを出し続ける
     const gap = Core.gap(v.pos, session.chaser, t);
     num('gap', gap === null ? '—' : gap > 990 ? '遠い' : String(gap));
     for (const k of ['rudder', 'rudderCmd']) text($(k), rudderWord(steady[k].push(v[k], t), 1));
@@ -59,7 +60,7 @@
     text(rec, !v.link ? (v.silence === Infinity ? '受信待ち' : `途切れ ${Math.floor(Math.min(999, v.silence))} s`) : v.recording ? '記録中' : '記録なし');
     rec.classList.toggle('bad', !v.link || !v.recording);
     const roll = steady.roll.push(v.roll, t);
-    num('lean', roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`);
+    text($('lean'), `傾き ${roll === null ? '—' : `${sided(roll, '右', '左', 1)}°`}`);
     renderList(v, t);
     plot.draw(session.log, t, look.span);
     text($('forecast'), look.mesh === '1' ? forecast.label(t) : '');
@@ -103,7 +104,7 @@
     ]],
     ['場所', [
       ['プラホからの距離（位置は仮）', (v) => meters(v.pos && session.home ? Core.dist(v.pos, session.home) : null, 2)],
-      ['飛んだ距離', () => meters(session.flown, 2)],
+      ['飛んだ道のり', () => meters(session.flown, 2)],
       ['禁止区域まで', (v) => { const c = v.pos ? session.zone.clearance(v.pos) : null; return c !== null && c < 0 ? '中' : meters(c); }],
       ['緯度', (v) => fix(v.lat, 5)],
       ['経度', (v) => fix(v.lon, 5)],
@@ -252,7 +253,7 @@
       restart();
       session.step(seconds);
       setLook(more || {});
-      return Object.fromEntries(['notice', 'speed', 'gs', 'alt', 'rpm', 'wind', 'home', 'gap', 'lean', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
+      return Object.fromEntries(['notice', 'speed', 'gs', 'alt', 'rpm', 'wind', 'home', 'flown', 'gap', 'strip', 'forecast'].map((k) => [k, $(k).textContent.trim()]));
     },
   };
 

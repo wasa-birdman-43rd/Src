@@ -31,7 +31,10 @@
       this.lean = new Core.Lean();
       this.reception = new Core.Reception();
       this.log = new Core.Log(['pitot', 'wind', 'alt', 'rpm', 'roll', 'rudderCmd', 'rudder', 'elevatorCmd', 'elevator', 'windSpeed']);
-      this.flown = 0; // 飛んだ距離 [m]。途切れた間は数えない
+      // 飛んだ道のり [m]。対地速度を足していく。途切れた間は、戻ったときに、まっすぐ飛んだとみなして足す
+      this.flown = 0;
+      this.anchor = null; // 最後に届いた位置と、そこまでの道のり
+      demo.before.forEach((b, i, all) => (this.flown += i ? Core.dist(all[i - 1].p, b.p) : 0)); // 場面が始まる前の分
       this.home = site.venue.base ? site.proj.toXY(site.venue.base) : null;
       this.seen = null; // 最後に取れた位置と向き
       // 場面が始まる前に飛んだ分の軌跡
@@ -61,13 +64,27 @@
         const dir = this.facing.read(v) ?? null;
         if (v.pos) this.seen = { pos: v.pos, dir: dir ?? this.seen?.dir ?? 0 };
         this.wind.push(v);
-        if (v.pos && num(v.gs) && v.gs > 1) this.flown += v.gs * d;
+        this.measure(v, d);
         const at = this.zone.update(v);
         const wind = this.wind.read(now);
         this.log.push(now, { ...v, windSpeed: wind?.speed });
         this.last = { v, at, ahead: this.zone.ahead, dir, wind, lean: this.lean.push(v.roll, now), reception: this.reception.read(now) };
       }
       return this.last;
+    }
+
+    measure(v, d) {
+      if (!v.pos) {
+        this.gone = true;
+        return;
+      }
+      const { anchor } = this;
+      if (this.gone && anchor) {
+        const far = Core.dist(anchor.pos, v.pos);
+        if (far < 20 * (v.now - anchor.at) + 30) this.flown = anchor.flown + far; // 位置が飛んだときは足さない【仮】
+      } else if (num(v.gs) && v.gs > 1) this.flown += v.gs * d; // 1 m/s以下は、止まっているときの揺れとみなす【仮】
+      this.gone = false;
+      if (v.posAt !== anchor?.at) this.anchor = { pos: v.pos, at: v.posAt, flown: this.flown };
     }
   }
 

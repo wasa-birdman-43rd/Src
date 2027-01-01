@@ -160,3 +160,26 @@ test('想定：沈むときと速いときは機首が下がり、ボートは�
   const mean = ([s, n]) => s / n;
   assert.ok(mean(sum.down) < 0 && mean(sum.up) > 2, JSON.stringify(sum));
 });
+
+test('道のり：受信が抜けても、途中から始めても、飛んだ道のりと合う', () => {
+  let real = 0;
+  let old = null;
+  const s = fly('plan', 15, ({ demo: d }) => {
+    if (old) real += Core.dist(old, d.p);
+    old = d.p;
+  });
+  assert.ok(real > 7000 && Math.abs(s.flown - real) < 0.005 * real, `${s.flown} と ${real}`);
+  assert.ok(Math.abs(fly('planEnd', 15).flown - real) < 0.01 * real);
+  // 60 s途切れても、戻ったら、その間の分が足される
+  const cut = new Session(site, 'plan');
+  while (cut.demo.t < 200) cut.step(0.1);
+  const { drops } = cut.demo;
+  const from = { p: cut.demo.p, flown: cut.flown };
+  cut.demo.drops = () => true;
+  cut.step(60);
+  assert.ok(cut.last.v.pos === null && cut.flown - from.flown < 15, '途切れている間は増えない');
+  cut.demo.drops = drops;
+  cut.step(2);
+  const far = Core.dist(from.p, cut.demo.p);
+  assert.ok(Math.abs(cut.flown - from.flown - far) < 10, `${cut.flown - from.flown} と ${far}`);
+});

@@ -134,7 +134,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 #helm small { margin: 0; font-size: calc(var(--u) * 2.9); font-weight: 600; }
 #helm b { font-size: calc(var(--u) * 8.6); line-height: 1.05; text-align: left; white-space: nowrap; letter-spacing: 0; }
 #helm p:nth-of-type(5) ~ b { font-size: calc(var(--u) * 7); font-weight: 700; }
-#stage[data-layout="chase"] #strip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: calc(var(--u) * 10); }
+#stage[data-layout="chase"] #strip { grid-template-columns: minmax(0, 38fr) minmax(0, 32fr) minmax(0, 30fr); height: calc(var(--u) * 10); }
+#stage[data-layout="chase"] #strip > * { font-size: calc(var(--u) * 5); padding-inline: calc(var(--u) * 2) 0; }
 #stage[data-layout="chase"] #rpm b { font-size: calc(var(--u) * var(--d)); line-height: 0.95; padding: 0; }
 
 /* ---- 横向き：左に地図、右に数字 ---- */
