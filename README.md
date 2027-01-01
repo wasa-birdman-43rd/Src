@@ -30,7 +30,7 @@
 ### VSCodeを使う場合
 
 1. 拡張機能「PlatformIO IDE」を入れる。
-2. このリポジトリをクローンする。非公開の間は、GitHubへのサインインが必要。
+2. このリポジトリをクローンする。
 3. 「フォルダーを開く」で `firmware/cockpit` か `firmware/tail` を開く。
 4. 画面下のバーのボタンを使う。✓がビルド、→が書込み、コンセントのアイコンがログ表示。
 
@@ -50,7 +50,7 @@ pio device monitor -d firmware/tail       # ログを見る
 
 ### 版の記録と設定の変更
 
-- 起動ログの `version` はコミットのハッシュです。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
+- 起動ログの `version` はコミットを表します（ハッシュ。リリースの後は `v0.1.0` や `v0.1.0-2-gハッシュ` の形にもなります）。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
 - `sdkconfig.defaults` を変えたら、生成済みの `sdkconfig.cockpit`／`sdkconfig.tail` を消してからビルドしてください。残っていると古い値が優先されます。
 
 ## 自動検査
@@ -63,8 +63,8 @@ GitHub Actionsが次を実行します。
 | Build | 両基板のビルドと、書込みパッケージの作成。未使用の変数など一部を除き、警告はエラーになる（ESP-IDFの既定） | `firmware/` などビルドに関係する変更 |
 | Release | CheckとBuildをやり直し、リリースの下書きを作る | 手動 |
 
-- 毎日の実行は、Docsだけが変わって `pins.hpp` とずれたときに気付くためのものです。
-- 検査が失敗していても、マージできてしまいます。緑になったことを確かめてからマージしてください。公開リポジトリにすれば、GitHubの設定（ブランチの保護）で、緑になるまでマージできないようにできます。
+- 毎日の実行は、Docsだけが変わって `pins.hpp` とずれたときに気付くためのものです。60日間リポジトリに動きが無いと自動で止まるので、Actionsの画面で有効に戻してください。
+- 検査が失敗していても、マージできてしまいます。緑になったことを確かめてからマージしてください。GitHubの設定（ブランチの保護）で `check` を必須にすると、緑になるまでマージできなくなります。Buildは関係する変更でしか動かず、必須にするとほかのPull Requestが止まるので、必須にしないでください。
 - 「書式」で失敗したら、VSCodeで該当ファイルを開き、右クリックの「ドキュメントのフォーマット」を実行してください。設定は `.clang-format` にあります。
 - 「GPIO割当をDocsと照合」で失敗したら、`pins.hpp` とDocsの仕様書のどちらが正しいかを確認し、ずれている方を直してください。Docsは `main` ブランチと比べます。
 
@@ -87,10 +87,10 @@ GitHub Actionsが次を実行します。
 
 ## 変更するとき
 
-`main` に直接書かず、ブランチを作ってPull Requestを出します。実装とレビューの決まりは [AGENTS.md](AGENTS.md) にあります。
+`main` に直接書かず、ブランチからPull Requestを出します。似た機能の変更は、マージした後も同じブランチで続け、Pull Requestごとに新しいブランチを作りません。実装とレビューの決まりは [AGENTS.md](AGENTS.md) にあります。
 
 ## ライセンス
 
 このリポジトリのコードのライセンスは決めていません。使いたい場合は、Issueで連絡してください。
 
-ビルドした `firmware.bin` には、[ESP-IDF](https://github.com/espressif/esp-idf)（Apache License 2.0）と、ESP-IDFに含まれるソフトウェアが入ります。ESP-IDFのライセンスの全文は、書込みパッケージと一緒に配布する `ESP-IDF_LICENSE.txt` にあります。含まれるソフトウェアの一覧は、[ESP-IDFの著作権の説明](https://github.com/espressif/esp-idf/blob/v5.5.3/docs/en/COPYRIGHT.rst) を見てください。
+ビルドした `firmware.bin` には、[ESP-IDF](https://github.com/espressif/esp-idf)（Apache License 2.0）と、ESP-IDFに含まれるソフトウェアが入ります。主なもの（ESP-IDF、FreeRTOS、newlib）のライセンスは、書込みパッケージと一緒に配布する `THIRD_PARTY_LICENSES.txt` にあります。含まれるソフトウェアの一覧は、[ESP-IDFの著作権の説明](https://github.com/espressif/esp-idf/blob/v5.5.3/docs/en/COPYRIGHT.rst) を見てください。
