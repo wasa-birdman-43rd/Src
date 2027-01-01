@@ -237,6 +237,9 @@ void test_start() {
     }
     check(quiet && steering.phase(kRudder) == AxisPhase::kWaiting,
           "ADCの初期化を待つ間は、0を出し、異常とはみなさない");
+    const StickCommand missing = warm.steering.step(nothing, warm.now + 10'000);
+    check(missing.stick[0] == 0 && missing.stick[1] == 0 && !missing.valid[0] && !missing.valid[1],
+          "操舵中に入力が無ければ、0を出す");
 }
 
 // 速い操作（1秒に片側の幅の40倍）と、雑音を含む静止。

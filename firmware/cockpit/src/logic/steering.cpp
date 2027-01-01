@@ -37,12 +37,8 @@ void Steering::update_phase(Axis& axis, const InputState& input, const AxisInput
         return;
     }
 
-    if (axis.phase == AxisPhase::kHolding) axis.phase = AxisPhase::kActive;
-    if (axis.phase == AxisPhase::kFault) axis.phase = AxisPhase::kWaiting;
-    if (axis.phase == AxisPhase::kWaiting && (in.neutral || axis.skip_neutral)) {
-        axis.phase = AxisPhase::kActive;
-        axis.skip_neutral = false;
-    }
+    const bool active = is_steering(axis.phase) || in.neutral || axis.skip_neutral;
+    axis.phase = active ? AxisPhase::kActive : AxisPhase::kWaiting;
 }
 
 StickCommand Steering::step(const InputState& input, TimeUs now) {
@@ -62,7 +58,8 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
         } else {
             update_phase(axis, input, input.axis[i], now);
         }
-        if (!is_steering(axis.phase)) continue;  // 0を送る。滑らかに戻すのは、Tailの役割
+        // 0・無効を送る。滑らかに戻すのは、Tailの役割。入力が無い周期の値（0）は、操縦桿の端にあたる。
+        if (!input.started || !is_steering(axis.phase)) continue;
         const AxisSettings& s = settings.axis[i];
         const float target = shape_command(s, stick_deflection(s, input.axis[i].code));
         // 有効にした直後は、今の操縦桿の値から始める。0から始めると、Tailがすぐに追いついて
