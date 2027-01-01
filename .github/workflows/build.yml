@@ -52,6 +52,7 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/package.py "$BOARD" "$(git rev-parse HEAD)" ${RELEASE:+"$RELEASE"} | tee -a "$GITHUB_STEP_SUMMARY"
+          cp ~/.platformio/packages/framework-espidf/LICENSE dist/ESP-IDF_LICENSE.txt
       - name: パッケージを保存
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7

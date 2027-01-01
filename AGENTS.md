@@ -1,6 +1,8 @@
 # 実装とレビューの決まり
 
-人とAIの両方が従う。仕様の正本は [Docs](https://github.com/wasa-birdman-43rd/Docs) で、コードと食い違うときはDocsを確認し、必要なら両方を直す。
+人とAIの両方が従う。公開するリポジトリとして扱い、氏名、連絡先、認証情報を書かない。
+
+仕様の正本は [Docs](https://github.com/wasa-birdman-43rd/Docs) で、コードと食い違うときはDocsを確認し、必要なら両方を直す。
 
 ## 実装
 

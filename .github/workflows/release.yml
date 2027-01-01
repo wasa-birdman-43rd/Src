@@ -81,5 +81,6 @@ jobs:
 
           - zip：書込みパッケージ。書込み先は、中の manifest.json にある
           - elf：パニックの解析に使う
+          - ESP-IDF_LICENSE.txt：ファームウェアに含まれるESP-IDFのライセンス
           NOTES
           gh release create "$TAG" dist/* --draft --prerelease --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md

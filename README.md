@@ -2,7 +2,9 @@
 
 操舵基板（Cockpit・Tail）のファームウェアを管理します。設計方針・仕様・試験記録は [Docs](https://github.com/wasa-birdman-43rd/Docs#readme)、回路図とPCBは [Hard](https://github.com/wasa-birdman-43rd/Hard#readme) を参照してください。
 
-> **現在の状態（2026-12-22）**：起動確認だけです。GPIOを安全側に設定し、STAT LEDを点滅させます。操舵、CAN、外部ウォッチドッグの更新は未実装で、実機では未確認です。
+> **現在の状態（2027-01-01）**：書き込んで動くのは起動確認だけです。GPIOを安全側に設定し、STAT LEDを点滅させます。操舵の判断（入力の異常、トリム、途絶、再起動の後の動き）はPC上の試験まで済み、まだ組み込んでいません。CAN、外部ウォッチドッグの更新は未実装で、実機では未確認です。
+
+人が乗る機体のための開発中のコードです。ほかの機体や用途で正しく動くことは確かめていません。
 
 ## 構成
 
@@ -13,9 +15,10 @@
 | `firmware/common/board/pins.hpp` | 両基板のGPIO割当。重複と使用禁止ピンをビルド時に検査する |
 | `firmware/common/board/safe_state.hpp` | 起動直後にGPIOを安全側へ戻す処理 |
 | `firmware/common/protocol/can_messages.hpp` | 操舵CANの共有定義 |
-| `firmware/common/core/sealed.hpp` | CRC付きの値。RAM上の破損を見つける |
+| `firmware/common/core/` | 両基板の判断の処理で使う定義と、CRC付きの値（RAM上の破損を見つける） |
+| `firmware/cockpit/src/logic/` | Cockpitの入力の検査、操舵指令、トリムの判断。ハードウェアに依存せず、PC上で試験する |
 | `firmware/tail/src/logic/` | Tailの操舵の判断。ハードウェアに依存せず、PC上で試験する |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、Tailの操舵の判断、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、操舵の判断、CockpitとTailの結合、Docsとの一致 |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 
 ## ビルドと書込み
@@ -27,7 +30,7 @@
 ### VSCodeを使う場合
 
 1. 拡張機能「PlatformIO IDE」を入れる。
-2. このリポジトリをクローンする。非公開なので、GitHubへのサインインが必要。
+2. このリポジトリをクローンする。非公開の間は、GitHubへのサインインが必要。
 3. 「フォルダーを開く」で `firmware/cockpit` か `firmware/tail` を開く。
 4. 画面下のバーのボタンを使う。✓がビルド、→が書込み、コンセントのアイコンがログ表示。
 
@@ -61,7 +64,7 @@ GitHub Actionsが次を実行します。
 | Release | CheckとBuildをやり直し、リリースの下書きを作る | 手動 |
 
 - 毎日の実行は、Docsだけが変わって `pins.hpp` とずれたときに気付くためのものです。
-- このリポジトリでは、検査が失敗していてもマージできてしまいます（無料プランの非公開リポジトリでは、GitHubの設定で止められません）。緑になったことを確かめてからマージしてください。
+- 検査が失敗していても、マージできてしまいます。緑になったことを確かめてからマージしてください。公開リポジトリにすれば、GitHubの設定（ブランチの保護）で、緑になるまでマージできないようにできます。
 - 「書式」で失敗したら、VSCodeで該当ファイルを開き、右クリックの「ドキュメントのフォーマット」を実行してください。設定は `.clang-format` にあります。
 - 「GPIO割当をDocsと照合」で失敗したら、`pins.hpp` とDocsの仕様書のどちらが正しいかを確認し、ずれている方を直してください。Docsは `main` ブランチと比べます。
 
@@ -85,3 +88,9 @@ GitHub Actionsが次を実行します。
 ## 変更するとき
 
 `main` に直接書かず、ブランチを作ってPull Requestを出します。実装とレビューの決まりは [AGENTS.md](AGENTS.md) にあります。
+
+## ライセンス
+
+このリポジトリのコードのライセンスは決めていません。使いたい場合は、Issueで連絡してください。
+
+ビルドした `firmware.bin` には、[ESP-IDF](https://github.com/espressif/esp-idf)（Apache License 2.0）と、ESP-IDFに含まれるソフトウェアが入ります。ESP-IDFのライセンスの全文は、書込みパッケージと一緒に配布する `ESP-IDF_LICENSE.txt` にあります。含まれるソフトウェアの一覧は、[ESP-IDFの著作権の説明](https://github.com/espressif/esp-idf/blob/v5.5.3/docs/en/COPYRIGHT.rst) を見てください。
