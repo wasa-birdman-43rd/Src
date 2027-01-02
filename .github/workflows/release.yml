@@ -39,6 +39,14 @@ jobs:
           if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
             echo "::error::$TAG は使用済みです"; exit 1
           fi
+      - name: 変更点を確認
+        run: |
+          set -o pipefail
+          published=$(git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/||')
+          if ! changes=$(python3 tools/release_notes.py "$TAG" $published 2>&1); then
+            echo "::error::$changes"; exit 1
+          fi
+          echo "$changes"
 
   check:
     needs: guard
@@ -60,6 +68,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: firmware-*
@@ -70,8 +79,13 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "::error::$TAG の下書きかリリースが既にあります"; exit 1
           fi
+          changes=$(python3 tools/release_notes.py "$TAG")
           cat > notes.md <<NOTES
           コミット：$GITHUB_SHA
+
+          ## 変更点
+
+          $changes
 
           ## 実機での確認
 
