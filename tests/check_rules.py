@@ -5,7 +5,7 @@
     pip install clang-tidy==20.1.0
     python3 tests/check_rules.py
 
-調べるのは、ハードウェアに依存しない処理だけ（各基板の logic と、共通の core、protocol、settings）。
+調べるのは、ハードウェアに依存しない処理だけ（各基板の logic と、共通の core、power、protocol、settings）。
 ESP-IDFを使う部分はPC上でコンパイルできないので、レビューで見る。g++、nm、clang-tidyが必要。
 """
 
@@ -64,7 +64,7 @@ def check(source, board, work):
 
 def headers_of(board, work):
     """使う側のcppが無いヘッダも調べるため、全部を読み込むcppを作る。"""
-    roots = {FIRMWARE / "common": ["core", "protocol", "settings"], FIRMWARE / board / "src": ["logic"]}
+    roots = {FIRMWARE / "common": ["core", "power", "protocol", "settings"], FIRMWARE / board / "src": ["logic"]}
     paths = [path.relative_to(root).as_posix() for root, folders in roots.items()
              for folder in folders for path in sorted((root / folder).glob("*.hpp"))]
     source = work / f"headers_{board}.cpp"

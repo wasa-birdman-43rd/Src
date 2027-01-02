@@ -125,6 +125,41 @@ class BoardUsbTest(unittest.TestCase):
         self.assertEqual(board.commands[-1], "maint_exit")
 
 
+    def test_maintenance_power(self):
+        board = FakeBoard()
+        typed = iter(["p", "p", "q"])
+        shown = []
+
+        def read(_):
+            board.power = "err code=unknown_command" if "power" in board.commands else POWER
+            return next(typed)
+
+        self.assertEqual(board_usb.maintain(board, read, shown.append), 0)
+        self.assertEqual(shown[1], POWER_LINE)
+        # powerの無い版でも、整備モードは続く
+        self.assertEqual(shown[2], "読めない: unknown_command（このファームウェアには無い）")
+        self.assertEqual(board.commands[-1], "maint_exit")
+
+    def test_watch_power(self):
+        board = FakeBoard()
+        shown = []
+
+        def show(line):
+            shown.append(line)
+            if len(shown) == 2:
+                raise KeyboardInterrupt
+
+        self.assertEqual(board_usb.watch_power(board, show), 0)
+        self.assertTrue(shown[0].endswith(f" {POWER_LINE}") and shown[1].endswith(f" {POWER_LINE}"))
+
+
+POWER = (
+    "ok batt_mv=12310 batt_ma=210 rudder_mv=none rudder_ma=none"
+    " elevator_mv=12290 elevator_ma=-4 not_read=3"
+)
+POWER_LINE = "電池 12.31 V 210 mA | ラダー 読めない | エレベーター 12.29 V -4 mA"
+
+
 class FakeBoard:
     """整備モードの要求に答えるTailの代わり。"""
 
@@ -134,6 +169,7 @@ class FakeBoard:
         self.target = {"rudder": 7500, "elevator": 8000}
         self.commands = []
         self.line = b""
+        self.power = POWER
 
     def write(self, data):
         number, command = data.decode().split("$")[1].split("*")[0].split(" ", 1)
@@ -146,6 +182,8 @@ class FakeBoard:
             result = "err code=steering_active"
         elif command == "status":
             result = "ok " + " ".join(f"{axis}_target={at}" for axis, at in self.target.items())
+        elif command == "power":
+            result = self.power
         elif self.restarted:
             result = "err code=not_in_maintenance"
         elif command.endswith("to=1"):

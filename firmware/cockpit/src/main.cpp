@@ -18,11 +18,13 @@
 #include "logic/trim.hpp"
 #include "platform/can_bus.hpp"
 #include "platform/latest.hpp"
+#include "platform/power_lines.hpp"
 #include "platform/request_box.hpp"
 #include "platform/settings_commit.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
 #include "platform/usb_service.hpp"
+#include "power/monitor.hpp"
 #include "protocol/can_messages.hpp"
 
 namespace {
@@ -242,9 +244,14 @@ cockpit::AdcAverage wait_for_average() {
     return {};
 }
 
+// 電圧と電流。app_mainのタスクだけが触る。
+platform::PowerLines power_lines;
+power::Monitor power_monitor(power_lines, power::kCockpitChannels);
+
 // helloとstatusのほかの要求に答える。
 void handle(const usb::Request& request, usb::Reply& reply) {
     if (request.command == "adc") return add_adc(reply);
+    if (request.command == "power") return power_monitor.answer(reply);
     if (request.command == "get") return cockpit::list(reply, draft, request);
     const std::optional<cockpit::MaintenanceRequest> wanted = cockpit::parse_maintenance(request);
     reply.set_result(wanted ? maintenance_requests.ask(*wanted) : "err code=unknown_command");
@@ -297,6 +304,8 @@ extern "C" void app_main() {
     board::drive(board::pin::kLedError, false);
     board::drive(board::pin::kLedTailOk, false);
     board::listen(board::pin::kPowerMuxSt);
+    // 異常で再起動した後は、原因になり得るものを減らし、操舵だけにする。
+    if (power::kEnabled && !platform::restarted_by_fault()) power_monitor.begin();
     for (unsigned i = 0;; ++i) {
         // RAM上の設定が壊れたら、保存したものを読み直す（2026-12-31決定）。
         // 例外（R3）：NVSがメモリを確保する。この間、操舵は0のままにする。
@@ -305,6 +314,7 @@ extern "C" void app_main() {
         board::set_level(board::pin::kLedError, error_led());
         board::set_level(board::pin::kLedTailOk, latest_link.read().tail_ok);
         usb_service.poll(add_status, handle);
+        power_monitor.poll();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
