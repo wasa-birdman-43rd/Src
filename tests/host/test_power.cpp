@@ -101,11 +101,59 @@ void test_limits() {
     check(rig.has("elevator_mv=none elevator_ma=none"), "あり得ない電圧は捨てる");
 }
 
+// 送る側が次に受け取る1本の、ID、電圧、電流、有効、番号
+std::string taken(power::Outbox& outbox, const Rig& rig) {
+    const auto report = outbox.take(rig.monitor.reports());
+    if (!report) return "なし";
+    char text[64];
+    std::snprintf(text, sizeof(text), "%X %d %d %d %d", static_cast<unsigned>(report->id),
+                  report->millivolts, report->milliamps, report->valid, report->sequence);
+    return text;
+}
+
+void test_outbox() {
+    Rig tail;
+    power::Outbox outbox;
+    check(taken(outbox, tail) == "なし", "測る前は、送らない");
+    tail.start();
+    bool same = true;
+    for (const char* wanted : {"241 12600 1500 1 2", "244 3300 50 1 2", "243 3300 99 1 2",
+                               "246 12500 -20 1 2", "247 12400 3900 1 2", "なし"}) {
+        same &= taken(outbox, tail) == wanted;
+    }
+    check(same, "Tailの5か所を、場所ごとのIDで1回ずつ送る");
+    tail.wires.chips[0].alive = false;
+    tail.monitor.poll();
+    tail.monitor.poll();
+    check(taken(outbox, tail) == "241 0 0 0 3" && taken(outbox, tail) == "244 3300 50 1 3" &&
+              taken(outbox, tail) == "なし",
+          "測れなかった回は、前の値ではなく、測れていないことを送る");
+
+    power::Reports reports{};
+    power::Outbox wrapping;
+    bool all = true;
+    for (int i = 0; i < 65537; ++i) {  // 番号は、65535の次に0へ戻る
+        ++reports[0].sequence;
+        all &= wrapping.take(reports).has_value() && !wrapping.take(reports);
+    }
+    check(all, "番号が一回りしても、1回ずつ送る");
+
+    Rig cockpit(kCockpitChannels);
+    cockpit.start();
+    power::Outbox other;
+    check(taken(other, cockpit) == "221 12600 750 1 2" &&
+              taken(other, cockpit) == "224 3300 50 1 2" &&
+              taken(other, cockpit) == "223 3300 99 1 2" && taken(other, cockpit) == "なし",
+          "Cockpitは3か所");
+}
+
 void test_not_begun() {
     Rig rig;
     rig.round();
     check(!rig.wires.begun && rig.wires.edges == 0 && rig.answer() == "$7 err code=power_stopped",
           "始めなければ、線に触らず、止めてあると答える");
+    power::Outbox outbox;
+    check(taken(outbox, rig) == "なし", "始めなければ、CANへ送らない");
 }
 
 void test_absent() {
@@ -221,6 +269,7 @@ void test_restart() {
 int main() {
     test_normal();
     test_limits();
+    test_outbox();
     test_not_begun();
     test_absent();
     test_setting_lost();

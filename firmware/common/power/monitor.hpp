@@ -1,17 +1,21 @@
-// 電圧と電流をINA226で測り、USBの power コマンドで返す。診断だけに使い、操舵には使わない。
+// 電圧と電流をINA226で測り、USBの power コマンドで返し、CANで送る。診断だけに使い、操舵には
+// 使わない。
 //
 // 測る場所の正本は、Docsの tail_control_board_spec.md §5.8・§5.9 と
 // cockpit_control_board_spec.md §5.5。レジスタの出典は、TIのデータシート（SBOS547C）。
-// 測る間隔、INA226の設定、I2Cの速さは仮（decisions/records/2027-01-02_power-over-usb.md）。
+// 測り方の決定は、decisions/records/ の 2027-01-02_power-over-usb.md と
+// 2027-01-02_power-over-can.md。測る間隔、INA226の設定、I2Cの速さは仮。
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 
 #include "power/soft_i2c.hpp"
+#include "protocol/can_messages.hpp"
 #include "protocol/usb_line.hpp"
 
 namespace power {
@@ -22,23 +26,47 @@ inline constexpr bool kEnabled = true;
 // 測る場所。電流は、電池から負荷へ流れる向きが正。
 struct Channel {
     std::uint8_t address;
-    int shunt_milliohm;
+    int shunt_milliohm;      // 3以上。小さいと、電流がint16に入らない
     const char* millivolts;  // powerで返す項目の名前
     const char* milliamps;
+    std::uint32_t can_id;
 };
 
 inline constexpr Channel kCockpitChannels[] = {
-    {0x41, 10, "batt_mv", "batt_ma"},  // 電池
-    {0x45, 10, "buck_mv", "buck_ma"},  // 降圧回路の出力
-    {0x4F, 10, "vdd_mv", "vdd_ma"},    // USBと切り替えた後の3.3 V
+    {0x41, 10, "batt_mv", "batt_ma", protocol::kCockpitBatteryId},
+    {0x45, 10, "buck_mv", "buck_ma", protocol::kCockpitBuckId},  // 降圧回路の出力
+    {0x4F, 10, "vdd_mv", "vdd_ma", protocol::kCockpitVddId},     // USBと切り替えた後の3.3 V
 };
 
 inline constexpr Channel kTailChannels[] = {
-    {0x41, 5, "batt_mv", "batt_ma"},
-    {0x45, 10, "buck_mv", "buck_ma"},
-    {0x4F, 10, "vdd_mv", "vdd_ma"},
-    {0x44, 10, "rudder_mv", "rudder_ma"},  // サーボの枝。電圧はPTCの後
-    {0x40, 10, "elevator_mv", "elevator_ma"},
+    {0x41, 5, "batt_mv", "batt_ma", protocol::kTailBatteryId},
+    {0x45, 10, "buck_mv", "buck_ma", protocol::kTailBuckId},
+    {0x4F, 10, "vdd_mv", "vdd_ma", protocol::kTailVddId},
+    {0x44, 10, "rudder_mv", "rudder_ma", protocol::kTailRudderId},  // サーボの枝。電圧はPTCの後
+    {0x40, 10, "elevator_mv", "elevator_ma", protocol::kTailElevatorId},
+};
+
+// 測った結果。場所の順に並べる。番号が0から動いていない場所は、まだ測っていない。
+inline constexpr std::size_t kMaxChannels = 5;
+static_assert(std::size(kCockpitChannels) <= kMaxChannels &&
+              std::size(kTailChannels) <= kMaxChannels);
+using Reports = std::array<protocol::Power, kMaxChannels>;
+
+// CANで送る側が持つ。1回測るごとに、1回だけ渡す。
+class Outbox {
+  public:
+    // 前に渡した後に測った場所を、1つ返す。測るより速く呼べば、どの場所も取り残さない。
+    [[nodiscard]] std::optional<protocol::Power> take(const Reports& reports) {
+        for (std::size_t i = 0; i < kMaxChannels; ++i) {
+            if (reports[i].sequence == sent_[i]) continue;
+            sent_[i] = reports[i].sequence;
+            return reports[i];
+        }
+        return std::nullopt;
+    }
+
+  private:
+    protocol::Sequence sent_[kMaxChannels] = {};
 };
 
 template <typename Lines>
@@ -59,8 +87,12 @@ class Monitor {
     void poll() {
         if (!running_) return;
         if (turn_ < channels_.size()) {
-            readings_[turn_] = measure(channels_[turn_]);
-            if (!readings_[turn_]) ++not_read_;
+            const std::optional<Reading> reading = measure(channels_[turn_]);
+            if (!reading) ++not_read_;
+            const auto [millivolts, milliamps] = reading.value_or(Reading{});
+            protocol::Power& report = reports_[turn_];
+            report = {channels_[turn_].can_id, millivolts, milliamps, reading.has_value(),
+                      static_cast<protocol::Sequence>(report.sequence + 1)};
         }
         turn_ = (turn_ + 1) % kTurns;
     }
@@ -68,9 +100,9 @@ class Monitor {
     void answer(usb::Reply& reply) const {
         if (!running_) return reply.set_result("err code=power_stopped");
         for (std::size_t i = 0; i < channels_.size(); ++i) {
-            if (const auto& reading = readings_[i]) {
-                reply.add(channels_[i].millivolts, reading->millivolts);
-                reply.add(channels_[i].milliamps, reading->milliamps);
+            if (reports_[i].valid) {
+                reply.add(channels_[i].millivolts, reports_[i].millivolts);
+                reply.add(channels_[i].milliamps, reports_[i].milliamps);
             } else {  // 前に読めた値は返さない
                 reply.add(channels_[i].millivolts, "none");
                 reply.add(channels_[i].milliamps, "none");
@@ -79,10 +111,12 @@ class Monitor {
         reply.add("not_read", not_read_);
     }
 
+    const Reports& reports() const { return reports_; }
+
   private:
     struct Reading {
-        int millivolts;
-        int milliamps;
+        std::uint16_t millivolts;
+        std::int16_t milliamps;
     };
 
     static constexpr std::uint8_t kSetting = 0x00, kShunt = 0x01, kBus = 0x02;
@@ -103,14 +137,15 @@ class Monitor {
             return std::nullopt;
         }
         // 1目盛りは、バス電圧が1.25 mV、シャント電圧が2.5 µV。
-        return Reading{*bus * 5 / 4,
-                       static_cast<std::int16_t>(*shunt) * 5 / (2 * channel.shunt_milliohm)};
+        const int milliamps = static_cast<std::int16_t>(*shunt) * 5 / (2 * channel.shunt_milliohm);
+        return Reading{static_cast<std::uint16_t>(*bus * 5 / 4),
+                       static_cast<std::int16_t>(milliamps)};
     }
 
     Lines& lines_;
     SoftI2c<Lines> i2c_;
     std::span<const Channel> channels_;
-    std::array<std::optional<Reading>, kTurns> readings_ = {};
+    Reports reports_ = {};
     std::size_t turn_ = 0;
     std::uint32_t not_read_ = 0;  // 値が得られなかった回数。設定を書いた回も含む
     bool running_ = false;

@@ -1,4 +1,5 @@
-// 操舵CANの8バイトを、Docsの決定（2027-01-01_can-steering-frames）の表と照らす。
+// 操舵CANの8バイトを、Docsの決定（2027-01-01_can-steering-frames、2027-01-02_power-over-can）の
+// 表と照らす。
 #include "check.hpp"
 #include "protocol/can_messages.hpp"
 
@@ -11,6 +12,11 @@ constexpr Stick kExample{{1000, -2500}, {true, true}, 258};
 constexpr Payload kExampleBytes = {0xE8, 0x03, 0x3C, 0xF6, 0x02, 0x01, 0x03, 0x10};
 static_assert(pack(kExample) == kExampleBytes);
 static_assert(Stick::kId == 0x020 && Trim::kId == 0x021 && TailTrim::kId == 0x245);
+static_assert(pack(Power{kTailBatteryId, 11100, -250, true, 258}) ==
+              Payload{0x5C, 0x2B, 0x06, 0xFF, 0x02, 0x01, 0x01, 0x10});
+static_assert(kCockpitBatteryId == 0x221 && kCockpitVddId == 0x223 && kCockpitBuckId == 0x224);
+static_assert(kTailBatteryId == 0x241 && kTailVddId == 0x243 && kTailBuckId == 0x244 &&
+              kTailRudderId == 0x246 && kTailElevatorId == 0x247);
 
 void test_bits() {
     const Payload rudder_only = pack(Stick{{0, 0}, {true, false}, 0});
@@ -21,6 +27,10 @@ void test_bits() {
     check(pack(TailTrim{{0, -10000}, true, false, 7}) == Payload{0, 0, 0xF0, 0xD8, 7, 0, 1, 0x10} &&
               pack(TailTrim{{0, 0}, false, true, 0}) == Payload{0, 0, 0, 0, 0, 0, 2, 0x10},
           "Tailが持つトリムの並び");
+    check(pack(Power{0x241, 40958, 16383, true, 65535}) ==
+                  Payload{0xFE, 0x9F, 0xFF, 0x3F, 0xFF, 0xFF, 1, 0x10} &&
+              pack(Power{0x241, 0, 0, false, 1}) == Payload{0, 0, 0, 0, 1, 0, 0, 0x10},
+          "電圧と電流の並び。測れる範囲の端と、測れなかったとき");
 }
 
 void test_round_trip() {
