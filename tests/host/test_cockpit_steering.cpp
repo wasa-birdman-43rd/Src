@@ -534,6 +534,19 @@ void test_hold_value() {
     check(jump.input.axis[kRudder].fault == InputFault::kJump,
           "窓の中で値が跳んだら、急変とみなす");
 
+    // 片側の幅（約22900）の100倍／s なら、1 msで約2290まで。
+    const auto after_jump = [](int code) {
+        Cockpit c = ready_cockpit();
+        c.disturb = [code](AdcCycle& cycle) {
+            cycle.code[kRudderWiper] = static_cast<std::uint16_t>(cycle.code[kRudderWiper] + code);
+        };
+        c.tick();
+        return c.input.axis[kRudder].fault;
+    };
+    check(after_jump(2200) == InputFault::kNone && after_jump(-2200) == InputFault::kNone &&
+              after_jump(2400) == InputFault::kJump && after_jump(-2400) == InputFault::kJump,
+          "急変とみなすのは、1秒に片側の幅の100倍を超えたとき");
+
     // 窓とRTNは、ゆっくり外れても分かる。
     const auto creep = [](AdcResult index, int per_ms, int ms) {
         Cockpit c = ready_cockpit();
@@ -664,6 +677,10 @@ void test_adc_faults() {
     };
     check(works_with(300, 300) && !works_with(0, 300) && !works_with(300, 0),
           "自己診断を記録した後は、記録値と比べる");
+    check(works_with(300 + 250, 300 - 250) && works_with(300 - 250, 300 + 250) &&
+              !works_with(300 + 275, 300) && !works_with(300 - 275, 300) &&
+              !works_with(300, 300 + 275) && !works_with(300, 300 - 275),
+          "記録値との差は、±0.004（262）まで許す");
     recorded.self_test = {30000, 30000};
     check(works_with(0, 0), "設計値から大きく外れた記録は使わない");
 }

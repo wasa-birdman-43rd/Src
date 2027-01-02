@@ -57,6 +57,9 @@ void test_press() {
     panel.press(panel.up, 5);
     panel.press(panel.up, 10);
     check(panel.value == 150, "10 ms以下の雑音では変わらない");
+    Panel quick;
+    quick.press(quick.up, 15);
+    check(quick.value == 150, "15 ms続けば、押したと認める");
     for (int i = 0; i < 6; ++i) {  // 押し始めと離し際に、接点が跳ねる
         panel.up = i % 2 == 0;
         panel.run(5);

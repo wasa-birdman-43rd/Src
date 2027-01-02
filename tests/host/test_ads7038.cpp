@@ -165,6 +165,25 @@ void test_start() {
           "正常なら、初期化し直さない");
 }
 
+// 読み戻しは、自分が書いた値と比べるので、値そのものの誤りは分からない。ここで仕様の値と比べる。
+void test_configuration() {
+    bool same = true, reset = true;
+    for (const bool crc_enabled : {false, true}) {  // 前の起動の設定が、残っていないか、いるか
+        Bench bench;
+        bench.model.ready_at = 0;
+        bench.model.registers[0x01] = crc_enabled ? 0x44 : 0x00;
+        bench.model.registers[0x07] = 0x55;  // 初期化では書かないレジスタ（GPIO_CFG）
+        bench.run(30);
+        const auto& r = bench.model.registers;
+        // Cockpit仕様 §8.8の手順3。CRC_ENとCH_RST、ID付き、4回の平均、手動、全部アナログ入力
+        same &= r[0x01] == 0x44 && r[0x02] == 0x10 && r[0x03] == 0x02 && r[0x04] == 0x00 &&
+                r[0x05] == 0x00 && r[0x10] == 0x00;
+        reset &= r[0x07] == 0;
+    }
+    check(same, "初期化の後のレジスタが、仕様の値になる");
+    check(reset, "CRCが有効でも無効でも、初めにリセットする");
+}
+
 void test_restart() {
     Bench before;
     before.run(30);
@@ -261,6 +280,26 @@ void test_glitches() {
     }
     check(ok, "どのフレームが送受信の途中で1回化けても、捨てて、確定せずに戻る");
 
+    // 指令が化けると、ADCは印を消すまでチャネルを変えない。読み戻しの巡回のどこで起きても、
+    // SYSTEM_STATUSを先に読んで印を消す。
+    int longest = 0;
+    for (int turn = 0; turn < 8; ++turn) {
+        Bench b;
+        b.run(700 + turn);
+        int count = 0;
+        b.model.spoil_command = [&count](AdcFrame& f) {
+            if (count++ == 0) f[2] ^= 0x01;
+        };
+        int ms = 0;
+        do {
+            b.tick();
+            ++ms;
+        } while (ms < 50 && (ms == 1 || !b.clean()));
+        longest = std::max(longest, ms);
+    }
+    std::printf("     指令が化けてから、最大%d ms\n", longest);
+    check(longest <= 4, "指令が化けても、巡回を待たずに、数msで読み取りに戻る");
+
     Bench bench;
     bench.run(700);
     int count = 0;
@@ -324,6 +363,7 @@ void test_registers() {
 int main() {
     test_crc();
     test_start();
+    test_configuration();
     test_restart();
     test_faults();
     test_stopped_spi();

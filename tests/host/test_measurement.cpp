@@ -29,6 +29,8 @@ class FakeBus final : public I2cBus {
     std::int16_t pressure_raw = -1234;
     std::deque<logfmt::ImuFrame> fifo;
     std::uint16_t sensor_time = 65000;  // すぐ一周する値から始める
+    Bytes imu_read;                     // FIFOから読み出された中身
+    int bmi_error = 0;                  // BMI323のERR_REG
 
     FakeBus() { power_up_bmi(); }
 
@@ -133,12 +135,14 @@ class FakeBus final : public I2cBus {
         std::uint8_t* out = rx.data() + 2;
         int value = 0;
         if (reg == 0x00) value = 0x5543;  // 上の8ビットは予約で、無視する
+        if (reg == 0x01) value = bmi_error;
         if (reg == 0x15) value = static_cast<int>(fifo.size() * 7);
         if (reg == 0x16) {
             for (std::size_t i = 2; i < rx.size(); i += sizeof(logfmt::ImuFrame)) {
                 std::memcpy(rx.data() + i, &fifo.front(), sizeof(logfmt::ImuFrame));
                 fifo.pop_front();
             }
+            imu_read.insert(imu_read.end(), rx.begin() + 2, rx.end());
             return true;
         }
         out[0] = static_cast<std::uint8_t>(value);
@@ -225,6 +229,59 @@ void test_sensors() {
           "気圧の換算（氷点下も）");
     check(near(rig.sensors.imu.acc_g(2), 1, 0.001F) && near(rig.sensors.imu.gyr_dps(2), 1, 0.01F),
           "加速度と角速度の換算");
+}
+
+// 記録に残るのは換算前の値。画面に出る値が正しくても、記録が違えば、飛行の後まで気付けない。
+void test_recorded() {
+    Rig rig;
+    rig.run(1000);
+    Bytes imu;
+    bool diff_pressure = true, pressure = true;
+    for (const Record& record : rig.sink.records) {
+        const auto is = [&record](const auto& wanted) {
+            return record.payload.size() == sizeof(wanted) &&
+                   std::memcmp(record.payload.data(), &wanted, sizeof(wanted)) == 0;
+        };
+        if (record.type == logfmt::Type::kImu) {
+            imu.insert(imu.end(), record.payload.begin(), record.payload.end());
+        } else if (record.type == logfmt::Type::kDiffPressure) {
+            diff_pressure &= is(logfmt::DiffPressure{-1234, 5000, 60});
+        } else if (record.type == logfmt::Type::kPressure) {
+            pressure &= is(logfmt::Pressure{0x62B540, -32768});
+        }
+    }
+    check(!imu.empty() && imu == rig.bus.imu_read, "FIFOから読んだ組を、全部そのまま記録する");
+    check(diff_pressure && rig.sink.count(logfmt::Type::kDiffPressure) > 0 && pressure &&
+              rig.sink.count(logfmt::Type::kPressure) > 0,
+          "差圧と気圧を、換算前の値のまま記録する");
+}
+
+void test_restarts() {
+    Rig rig;
+    rig.run(200);
+    const auto before = rig.sensors.diff_pressure.health();
+    rig.bus.sdp_bad_crc = true;
+    rig.run(40);
+    const auto four = rig.sensors.diff_pressure.health();
+    rig.run(10);
+    const auto five = rig.sensors.diff_pressure.health();
+    check(four.restarts == before.restarts && four.errors == before.errors + 4 &&
+              five.restarts == before.restarts + 1 && five.errors == before.errors + 5,
+          "続けて5回失敗したら、値が古くなるのを待たずにやり直し、どちらも数える");
+
+    bool refused = true, recovered = true;
+    for (const int error : {0x01, 0x20, 0x40}) {  // 致命的な異常、加速度と角速度の使えない設定
+        Rig broken;
+        broken.bus.bmi_error = error;
+        broken.run(1000);
+        refused &= !broken.sensors.imu.fresh(broken.now) &&
+                   broken.sink.count(logfmt::Type::kImu) == 0 &&
+                   broken.sensors.diff_pressure.fresh(broken.now);
+        broken.bus.bmi_error = 0;
+        broken.run(1000);
+        recovered &= broken.sensors.imu.fresh(broken.now);
+    }
+    check(refused && recovered, "姿勢のセンサーが異常を示す間は使わず、消えたら使う");
 }
 
 void test_faults() {
@@ -347,6 +404,8 @@ bool write_log(const char* path) {
 int main(int argc, char** argv) {
     if (argc == 2) return write_log(argv[1]) ? 0 : 1;
     test_sensors();
+    test_recorded();
+    test_restarts();
     test_faults();
     test_buffer();
     test_lines();

@@ -14,6 +14,7 @@ class Ina226 {
 
     std::array<std::uint16_t, 8> reg = {0x4127};  // 電源を入れた直後の設定
     bool alive = true;                            // falseなら、線を放したまま何もしない
+    bool idle() const { return state_ == State::kIdle; }
     bool pulls_sda() const { return alive && pulls_; }
 
     void start() {

@@ -74,6 +74,23 @@ void test_external_watchdog(bool floating_level) {
     check(stopped, "1つでも止まったら反転しない");
 }
 
+void test_levels() {
+    constexpr int kPin = board::pin::kPowerMuxSt;
+    board::listen(kPin);
+    bool same = true;
+    for (const bool level : {true, false}) {
+        fake::pins[kPin].input = level;
+        same &= board::is_high(kPin) == level;
+    }
+    check(same, "入力のレベルを、逆にせずに読む");
+    board::drive(board::pin::kLedStat, false);
+    for (const bool level : {true, false}) {
+        board::set_level(board::pin::kLedStat, level);
+        same &= fake::pins[board::pin::kLedStat].level == level;
+    }
+    check(same, "出力のレベルを、逆にせずに書く");
+}
+
 }  // namespace
 
 int main() {
@@ -102,6 +119,7 @@ int main() {
 
     test_external_watchdog(false);
     test_external_watchdog(true);
+    test_levels();
 
     return failures == 0 ? 0 : 1;
 }

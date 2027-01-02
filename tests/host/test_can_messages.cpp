@@ -56,6 +56,8 @@ void test_round_trip() {
     check(same, "詰めて取り出すと、元の値に戻る");
 }
 
+static_assert(kBitrate == 500'000);  // steering_can_interface.md
+
 void test_refused() {
     bool only_one = true;
     for (int version = 0; version < 16; ++version) {

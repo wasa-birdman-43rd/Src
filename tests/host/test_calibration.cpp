@@ -104,6 +104,19 @@ void test_calibration() {
     check(captured && half && reversed && bench.send("commit") == "ok",
           "両軸の3点を取り込むと、保存できる");
 
+    bool matched = true;
+    const double positions[kAxisCount][3] = {{0.02, 0.5, 0.98}, {0.97, 0.51, 0.01}};
+    for (int axis = 0; axis < kAxisCount; ++axis) {
+        const AxisSettings& s = bench.draft.axis[axis];
+        const Point stored[] = {
+            {s.minus, s.minus_rtn}, {s.center, s.center_rtn}, {s.plus, s.plus_rtn}};
+        for (int i = 0; i < 3; ++i) {
+            const Point wanted = calibrate(positions[axis][i]);
+            matched &= stored[i].wiper == wanted.wiper && stored[i].rtn == wanted.rtn;
+        }
+    }
+    check(matched, "操縦桿の値とRTNを、取り込んだ点の所に入れる");
+
     // 校正した設定で、実際に動かす。
     Cockpit used(bench.draft);
     used.run(600);

@@ -196,6 +196,20 @@ void test_normal_and_timeout() {
     check(tail.both(AxisPhase::kNormal) && at(world, 7500, 7740) && tail.moved_gently(),
           "電源投入の後、変化率を制限して指令に追いつく");
 
+    World ends;  // 可動範囲の端（中立から遠い方）から、中立へ
+    ends.servo[0] = 8700;
+    ends.servo[1] = 6000;
+    Cockpit centered;
+    Tail from_end(ends, false);
+    from_end.run(centered, 20'000);  // 最初の指令が届く
+    TimeUs taken = kPeriod;          // 届いた周期から動き始めている
+    while (!from_end.both(AxisPhase::kNormal) && taken < 1'000'000) {
+        from_end.run(centered, kPeriod);
+        taken += kPeriod;
+    }
+    check(at(ends, 7500, 8000) && taken >= 300'000 && taken <= 310'000,
+          "追いつくときは、端から中立まで0.3 sで動く");
+
     World outside;  // 整備モードで、上下限の外へ動かした後
     outside.servo[0] = 5000;
     outside.servo[1] = 11000;
@@ -238,6 +252,18 @@ void test_normal_and_timeout() {
     cockpit.trim_alive = false;
     tail.run(cockpit, 1'000'000);
     check(at(world, 8500, 8240), "トリムだけが途絶えても、最後の値を使い続ける");
+}
+
+// Cockpitは今、ラダーのトリムに0だけを送る。範囲を設定すれば、Tailはエレベーターと同じに扱う。
+void test_rudder_trim() {
+    Settings settings = kSettings;
+    settings.axis[kRudder].trim_range = 500;
+    World world;
+    Cockpit cockpit;
+    cockpit.trim.trim[kRudder] = 5000;
+    Tail tail(world, false, settings);
+    tail.run(cockpit, 1'000'000);
+    check(at(world, 7750, 8000), "ラダーのトリムも、届いた値を使う");
 }
 
 void test_invalid_axis() {
@@ -715,6 +741,7 @@ int main() {
     test_crc();
     test_corrupted_settings();
     test_normal_and_timeout();
+    test_rudder_trim();
     test_invalid_axis();
     test_rejected_commands();
     test_restart();
