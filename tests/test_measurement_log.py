@@ -75,6 +75,43 @@ class MeasurementLog(unittest.TestCase):
         a, b = rows["pulses"]
         self.assertEqual((a["channel"], float(b["ticks_s"]) - float(a["ticks_s"])), ("1", 1.0))
 
+    def test_can(self):
+        _, rows = self.convert(self.log)
+        power = [(r["place"], r["v"], r["a"], r["sequence"]) for r in rows["can_power"]]
+        places = ["cockpit_batt", "cockpit_vdd", "cockpit_buck", "tail_batt", "tail_vdd"]
+        places += ["tail_buck", "tail_rudder", "tail_elevator"]
+        self.assertEqual(power[:8], [(p, f"{i}.0", "-0.25", "258") for i, p in enumerate(places, 1)])
+        self.assertEqual(power[8], ("tail_batt", "40.958", "32.767", "65535"))
+        self.assertEqual(power[9], ("tail_batt", "", "", "0"))  # 測れていない
+        self.assertEqual(float(rows["can_power"][0]["time_s"]), 4.001)
+        self.assertEqual(
+            [list(row.values())[1:] for row in rows["can_steering"]],
+            [
+                ["stick", "-100.0", "25.0", "7", "0", "1"],
+                ["trim", "0.0", "-1.23", "8", "0", "0"],
+                ["tail_trim", "0.0", "-1.23", "8", "1", "0"],
+            ],
+        )
+        self.assertEqual(
+            [(row["id"], row["data"]) for row in rows["can_other"]],
+            [
+                ("0x020", "11 27 00 00 09 00 03 10"),
+                ("0x021", "11 27 00 00 09 00 03"),
+                ("0x243", "01 02 03 00 00 00 00 00"),
+                ("0x24A", "ab"),
+                ("0x7FF", ""),
+            ],
+        )
+        self.assertEqual([(r["received"], r["lost"]) for r in rows["can_count"]], [("18", "2")])
+
+    def test_old_version(self):
+        old = bytearray(self.log)
+        for at in range(0, len(old), 512):
+            struct.pack_into("<H", old, at + 4, 1)
+            struct.pack_into("<I", old, at + 508, zlib.crc32(old[at : at + 508]))
+        _, rows = self.convert(bytes(old))
+        self.assertEqual(len(rows["diff_pressure"]), 100)
+
     def test_broken(self):
         middle = bytearray(self.log)
         middle[512 + 100] ^= 1

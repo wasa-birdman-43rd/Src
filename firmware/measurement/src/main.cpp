@@ -1,12 +1,13 @@
 // 計測基板のファームウェア。
 //
-// センサーを読み、換算前の値をmicroSDに記録する。値と状態は、USBの status で読める。
-// GNSS、CANの受信、スマホへの送信（BLE）、LoRaは未実装。実機では未確認。
+// センサーを読み、操舵CANを聞き、換算前の値をmicroSDに記録する。値と状態は、USBの status で
+// 読める。GNSS、スマホへの送信（BLE）、LoRaは未実装。実機では未確認。
 #include <array>
 #include <cstring>
 #include <optional>
 
 #include "board/safe_state.hpp"
+#include "drivers/can_listener.hpp"
 #include "drivers/inputs.hpp"
 #include "drivers/log_sink.hpp"
 #include "drivers/sd_log.hpp"
@@ -33,11 +34,12 @@ constexpr core::TimeUs kRecordStaleUs = 5'000'000;  // 仮
 platform::Task measure_control, monitor_control;
 
 LogSink log_sink;
+CanListener can;  // 計測のタスクが始めて、取り出す
 
 // 計測タスクが書き、状態の表示が読む。
 struct Latest {
     logfmt::Health health;
-    bool imu_ok, diff_pressure_ok, pressure_ok, altitude_ok;
+    bool imu_ok, diff_pressure_ok, pressure_ok, altitude_ok, can_ok;
     float acc_g[3], gyr_dps[3];
     float diff_pressure_pa, pressure_pa, board_celsius;
     std::uint16_t altitude_cm;
@@ -92,14 +94,38 @@ class PulseLog {
     std::uint32_t hz_ = 0;
 };
 
+// 高度計から届いた高さを記録し、最新の値を持つ。
+class AltitudeLog {
+  public:
+    void poll(core::TimeUs now) {
+        for (int i = 0; i < 64; ++i) {
+            const auto c = altimeter_read();
+            if (!c) break;
+            const auto cm = reader_.push(*c);
+            if (!cm) continue;
+            cm_ = *cm;
+            at_ = now;
+            ++samples_;
+            log_sink.put(Type::kAltitude, now, logfmt::Altitude{*cm});
+        }
+    }
+
+    bool fresh(core::TimeUs now) const { return now - at_ < kAltitudeStaleUs; }
+    std::uint16_t cm() const { return cm_; }
+    std::uint32_t samples() const { return samples_; }
+
+  private:
+    AltimeterReader reader_;
+    std::uint32_t samples_ = 0;
+    std::uint16_t cm_ = 0;
+    core::TimeUs at_ = -kAltitudeStaleUs;
+};
+
 void measure_task(void*) {
     static I2cMaster bus;
     static FlightSensors sensors;
-    static AltimeterReader altimeter;
+    static AltitudeLog altitude;
     static PulseLog pulses;
-    static std::uint32_t altitude_samples = 0;
-    static std::uint16_t altitude_cm = 0;
-    static core::TimeUs altitude_at = -kAltitudeStaleUs;
 
     // どれかが始められなくても、ほかは続ける。始められなかったものは、値が来ないことで分かる。
     constexpr std::uint8_t kAddresses[] = {Sdp810::kAddress, Bmp580::kAddress, Bmi323::kAddress};
@@ -108,35 +134,27 @@ void measure_task(void*) {
     static const bool altimeter_ok = altimeter_begin();
     static const bool pulses_ok = pulses_begin();
     pulses.begin();
-    ESP_LOGI(kTag, "i2c=%d altimeter=%d pulses=%d", bus_ok, altimeter_ok, pulses_ok);
+    const bool can_ok = can.begin();
+    ESP_LOGI(kTag, "i2c=%d altimeter=%d pulses=%d can=%d", bus_ok, altimeter_ok, pulses_ok, can_ok);
 
     measure_control.run_periodic(10, [](core::TimeUs now) {
         if (bus_ok) sensors.poll(bus, log_sink, now);
         if (pulses_ok) pulses.poll();
-        if (altimeter_ok) {
-            for (int i = 0; i < 64; ++i) {
-                const auto c = altimeter_read();
-                if (!c) break;
-                const auto cm = altimeter.push(*c);
-                if (!cm) continue;
-                altitude_cm = *cm;
-                altitude_at = now;
-                ++altitude_samples;
-                log_sink.put(Type::kAltitude, now, logfmt::Altitude{*cm});
-            }
-        }
+        if (altimeter_ok) altitude.poll(now);
+        can.poll(log_sink);
 
         Latest next = {};
         next.health.imu = sensors.imu.health();
         next.health.diff_pressure = sensors.diff_pressure.health();
         next.health.pressure = sensors.pressure.health();
         next.health.imu_lost = sensors.imu.lost();
-        next.health.altitude_samples = altitude_samples;
+        next.health.altitude_samples = altitude.samples();
         next.health.pulses_dropped = pulses_dropped();
         next.imu_ok = sensors.imu.fresh(now);
         next.diff_pressure_ok = sensors.diff_pressure.fresh(now);
         next.pressure_ok = sensors.pressure.fresh(now);
-        next.altitude_ok = now - altitude_at < kAltitudeStaleUs;
+        next.altitude_ok = altitude.fresh(now);
+        next.can_ok = can.fresh(now);
         for (int i = 0; i < 3; ++i) {
             next.acc_g[i] = sensors.imu.acc_g(i);
             next.gyr_dps[i] = sensors.imu.gyr_dps(i);
@@ -144,7 +162,7 @@ void measure_task(void*) {
         next.diff_pressure_pa = sensors.diff_pressure.pascal();
         next.pressure_pa = sensors.pressure.pascal();
         next.board_celsius = sensors.pressure.celsius();
-        next.altitude_cm = altitude_cm;
+        next.altitude_cm = altitude.cm();
         for (int i = 0; i < kPulseChannels; ++i) next.pulse_hz[i] = pulses.hz(i, now);
         portENTER_CRITICAL(&latest_mux);
         latest = next;
@@ -231,6 +249,9 @@ void add_status(usb::Reply& reply, const Latest& now, const PowerMonitor& power)
     reply.add("dp_n", now.health.diff_pressure.samples);
     reply.add("p_n", now.health.pressure.samples);
     reply.add("alt_n", now.health.altitude_samples);
+    const logfmt::CanCount can_count = can.count();
+    reply.add("can_n", can_count.received);
+    reply.add("can_lost", can_count.lost);
     // 古い値は出さない。
     if (now.imu_ok) {
         reply.add("az_mg", static_cast<long long>(now.acc_g[2] * 1000));
@@ -290,7 +311,7 @@ extern "C" void app_main() {
             const Latest values = read_latest();
             const bool recording = recording_now(sd_log_status(), now);
             const bool all_ok = recording && values.imu_ok && values.diff_pressure_ok &&
-                                values.pressure_ok && values.altitude_ok;
+                                values.pressure_ok && values.altitude_ok && values.can_ok;
             board::set_level(board::pin::kLedStat, recording && i / 50 % 2);
             board::set_level(board::pin::kLedError, !all_ok);
         }
@@ -301,6 +322,7 @@ extern "C" void app_main() {
             health.write_errors = sd.errors;
             health.free_heap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
             log_sink.put(Type::kHealth, now, health);
+            log_sink.put(Type::kCanCount, now, can.count());
         }
         usb_service.poll([&](usb::Reply& reply) { add_status(reply, read_latest(), power); });
         vTaskDelay(pdMS_TO_TICKS(10));

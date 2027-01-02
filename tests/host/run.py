@@ -83,11 +83,18 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         source = HERE / "test_safe_state.cpp"
+        listener = HERE / "test_can_listener.cpp"
+        measurement = f"-I{COMMON.parent / 'measurement' / 'src'}"
 
-        for board in ("COCKPIT", "TAIL", "MEASUREMENT"):
-            print(f"== {board}", flush=True)
-            program = work / board.lower()
-            result = compile_cpp(source, COMMON, [f"-DBOARD_{board}"], program)
+        for what, test, board, *options in (
+            ("COCKPIT", source, "COCKPIT"),
+            ("TAIL", source, "TAIL"),
+            ("MEASUREMENT", source, "MEASUREMENT"),
+            ("計測基板のCANの受信", listener, "MEASUREMENT", measurement),
+        ):
+            print(f"== {what}", flush=True)
+            program = work / f"{test.stem}_{board.lower()}"
+            result = compile_cpp(test, COMMON, [f"-DBOARD_{board}", *options], program)
             report(result.returncode == 0, "コンパイル", result.stderr)
             if result.returncode == 0:
                 failed |= subprocess.run([str(program)]).returncode != 0

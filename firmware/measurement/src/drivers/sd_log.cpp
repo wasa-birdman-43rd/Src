@@ -25,7 +25,7 @@ namespace {
 
 constexpr char kMount[] = "/sd";
 constexpr char kFolder[] = "/sd/WASA";
-constexpr std::uint32_t kSegmentBytes = 16 * 1024 * 1024;  // 仮。毎秒6 KBなら約45分
+constexpr std::uint32_t kSegmentBytes = 16 * 1024 * 1024;  // 仮。毎秒9 KBなら約30分
 constexpr std::uint32_t kSegmentPages = kSegmentBytes / logfmt::kPageSize;
 constexpr std::uint32_t kPeriodMs = 250;            // 仮。この間隔でまとめて書く
 constexpr std::uint32_t kPowerOffMs = 500;          // Cockpit仕様 §8.14

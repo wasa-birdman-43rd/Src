@@ -1,5 +1,6 @@
 // 計測基板のセンサーの手順、記録のページ、高度計と回転数の処理を、偽のセンサーで確かめる。
 // 引数に置き場所を渡すと、tools/measurement_log.py の試験に使う記録のファイルも作る。
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include "logic/flight_sensors.hpp"
 #include "logic/line_inputs.hpp"
 #include "logic/log_buffer.hpp"
+#include "protocol/can_messages.hpp"
 
 namespace {
 
@@ -313,6 +315,38 @@ void test_lines() {
     check(rate.hz(1'000'000, 5'000'000) == 0, "空いた後の1つ目では、速さを出さない");
 }
 
+// 送る側と同じ処理で作ったフレームを、1 msおきに書く。
+void put_can(logfmt::Sink& log) {
+    core::TimeUs at = 4'000'000;
+    const auto put = [&](std::uint32_t id, const protocol::Payload& data, std::size_t size = 8) {
+        logfmt::CanFrame frame{.id = static_cast<std::uint16_t>(id), .data = {}};
+        std::copy(data.begin(), data.end(), frame.data);
+        log.put(logfmt::Type::kCan, at += 1000,
+                {reinterpret_cast<const std::uint8_t*>(&frame), sizeof(frame.id) + size});
+    };
+    std::uint16_t millivolts = 1000;
+    for (const std::uint32_t id :
+         {protocol::kCockpitBatteryId, protocol::kCockpitVddId, protocol::kCockpitBuckId,
+          protocol::kTailBatteryId, protocol::kTailVddId, protocol::kTailBuckId,
+          protocol::kTailRudderId, protocol::kTailElevatorId}) {
+        put(id, pack(protocol::Power{id, millivolts, -250, true, 258}));
+        millivolts = static_cast<std::uint16_t>(millivolts + 1000);
+    }
+    put(protocol::kTailBatteryId, pack(protocol::Power{0, 40'958, 32'767, true, 65'535}));
+    put(protocol::kTailBatteryId, pack(protocol::Power{0, 0, 0, false, 0}));
+    put(protocol::Stick::kId, pack(protocol::Stick{{-10'000, 2'500}, {false, true}, 7}));
+    put(protocol::Trim::kId, pack(protocol::Trim{{0, -123}, 8}));
+    put(protocol::TailTrim::kId, pack(protocol::TailTrim{{0, -123}, true, false, 8}));
+
+    const protocol::Payload stick = pack(protocol::Stick{{10'001, 0}, {true, true}, 9});
+    put(protocol::Stick::kId, stick);      // 範囲外
+    put(protocol::Trim::kId, stick, 7);    // 短い
+    put(protocol::kTailVddId, {1, 2, 3});  // 版が違う
+    put(0x24A, {0xAB}, 1);                 // 表に無い
+    put(0x7FF, {}, 0);
+    log.put(logfmt::Type::kCanCount, at, logfmt::CanCount{18, 2});
+}
+
 // 読み出しの道具の試験に使うファイルを作る。中身は tests/test_measurement_log.py と合わせる。
 bool write_log(const char* path) {
     auto buffer = std::make_unique<logfmt::PageBuffer<64>>();
@@ -331,6 +365,7 @@ bool write_log(const char* path) {
     const std::uint32_t ticks[2] = {100, 80'000'100};
     std::memcpy(pulses + 1, ticks, sizeof(ticks));
     buffer->put(logfmt::Type::kPulses, 3'000'000, pulses);
+    put_can(*buffer);
     buffer->flush();
 
     std::FILE* file = std::fopen(path, "wb");

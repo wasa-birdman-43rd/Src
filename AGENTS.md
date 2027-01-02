@@ -7,7 +7,7 @@
 ## 実装
 
 - GPIO番号は `firmware/common/board/pins.hpp` にだけ書く。
-- CAN IDとペイロードは `firmware/common/protocol/can_messages.hpp` にだけ書く。Docsの台帳で凍結されるまで、作業案の値も書かない。
+- CAN IDとペイロードは `firmware/common/protocol/can_messages.hpp` にだけ書く。Docsの台帳で凍結されるまで、作業案の値も書かない。例外は、記録をCSVに直す `tools/measurement_log.py` の表で、`can_messages.hpp` を変えたら一緒に直す（今あるIDのずれは `tests/test_measurement_log.py` が見つけるが、足したIDは見つからない）。
 - `app_main()` の先頭で `board::enter_safe_state()` を呼ぶ。
 - 外部ウォッチドッグ（WDI）は、監視対象のタスクの生存を確認できたときだけ反転する。タイマーなどで無条件に反転しない。
 - 操舵指令は最新値だけを持つ。古い指令をキューにためたり、送り続けたりしない。

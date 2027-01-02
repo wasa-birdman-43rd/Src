@@ -11,7 +11,7 @@ namespace measurement {
 class LogSink final : public logfmt::Sink {
   public:
     using Sink::put;
-    static constexpr std::size_t kPages = 128;  // 64 KB。仮。毎秒6 KBなら約10秒分
+    static constexpr std::size_t kPages = 128;  // 64 KB。仮。毎秒9 KBなら約7秒分
 
     void begin(std::uint32_t boot_id) { buffer_.begin(boot_id); }
 
