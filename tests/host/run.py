@@ -33,6 +33,7 @@ LOGIC_TESTS = [
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
     ("設定の保存", "test_settings_store.cpp", ["cockpit"]),
     ("USBの要求と応答", "test_usb_line.cpp", []),
+    ("電圧と電流の監視", "test_power.cpp", []),
     ("計測基板のセンサーと記録", "test_measurement.cpp", ["measurement"]),
 ]
 

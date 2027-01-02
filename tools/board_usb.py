@@ -7,6 +7,8 @@
 CockpitとTail:
         python tools/board_usb.py ポート名 get [ファイル]  設定を読む。ファイルに控えを残せる
         python tools/board_usb.py ポート名 write ファイル  ファイルの設定を書き込む
+        python tools/board_usb.py ポート名 power           電圧と電流を、Ctrl+Cで止めるまで表示する
+        python tools/board_usb.py ポート名 power ファイル  1回だけ読み、ファイルに残す
 Cockpitだけ:
         python tools/board_usb.py ポート名 adc             操縦桿とADCの値を読む
         python tools/board_usb.py ポート名 cal             操縦桿を校正する
@@ -78,6 +80,8 @@ REASONS = {
     "not_on_battery": "電池で動いていない。校正は電池をつないで行う",
     "implausible": "操縦桿の値が、正常な回路では出ない範囲にある。線の外れや短絡を調べる",
     "unstable": "値が揺れている。操縦桿を止める",
+    "unknown_command": "このファームウェアには無い",
+    "power_stopped": "電圧と電流の監視を止めてある。異常で再起動した後か、止める設定でビルドしたもの",
 }
 
 
@@ -239,10 +243,41 @@ def calibrate(port, read=input, show=print):
     return check_saved(port, "cockpit", wanted, show)
 
 
+POWER_PLACES = {
+    "batt": "電池",
+    "buck": "降圧",
+    "vdd": "3.3 V",
+    "rudder": "ラダー",
+    "elevator": "エレベーター",
+}
+
+
+def power_line(values):
+    """電圧と電流を1行にする。"""
+    parts = []
+    for place, name in POWER_PLACES.items():
+        volts, amps = values.get(f"{place}_mv"), values.get(f"{place}_ma")
+        if volts == "none":
+            parts.append(f"{name} 読めない")
+        elif volts:
+            parts.append(f"{name} {int(volts) / 1000:.2f} V {amps} mA")
+    return " | ".join(parts)
+
+
+def watch_power(port, show=print):
+    """電圧と電流を、Ctrl+Cで止めるまで表示する。"""
+    with contextlib.suppress(KeyboardInterrupt):
+        while True:
+            show(f"{time.strftime('%H:%M:%S')} {power_line(request(port, 'power'))}")
+            time.sleep(0.5)
+    return 0
+
+
 MAINTENANCE_HELP = """整備モードに入った。舵は今の位置で止まっている。位置の単位はICSの目盛り。
   r 7550      ラダーを7550へゆっくり動かす。エレベーターは r の代わりに e
   r +5        止める位置を5だけ動かす。-5 も同じ
   s           止める
+  p           電圧と電流を読む。動いている間も読める
   q           終わる。基板は再起動し、通常に戻る"""
 
 
@@ -267,6 +302,9 @@ def maintain(port, read=input, show=print):
                 ok, values = ask(port, "jog_stop")
                 place = "ラダー {r}、エレベーター {e}".format(**targets())
                 show(f"止めた。{place}" if ok else f"止められない: {reason(values)}")
+            elif text == "p":
+                ok, values = ask(port, "power")
+                show(power_line(values) if ok else f"読めない: {reason(values)}")
             elif text:
                 show(MAINTENANCE_HELP)
     return 0
@@ -279,6 +317,7 @@ ONLY_FOR = {
     "maint": ("tail",),
     "get": tuple(GROUPS),
     "write": tuple(GROUPS),
+    "power": tuple(GROUPS),
 }
 
 
@@ -286,7 +325,7 @@ def main():
     parser = argparse.ArgumentParser(usage=__doc__)
     parser.add_argument("port")
     parser.add_argument(
-        "command", choices=("hello", "status", "adc", "get", "write", "cal", "maint")
+        "command", choices=("hello", "status", "power", "adc", "get", "write", "cal", "maint")
     )
     parser.add_argument("file", nargs="?", type=Path)
     args = parser.parse_args()
@@ -306,6 +345,8 @@ def main():
                 return maintain(port)
             if args.command == "cal":
                 return calibrate(port)
+            if args.command == "power" and not args.file:
+                return watch_power(port)
             if args.command == "write":
                 return write_settings(port, args.file.read_text(encoding="utf-8-sig"))
             values = request(port, "hello" if args.command == "get" else args.command)

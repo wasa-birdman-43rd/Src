@@ -17,11 +17,13 @@
 #include "logic/steering.hpp"
 #include "platform/can_bus.hpp"
 #include "platform/latest.hpp"
+#include "platform/power_lines.hpp"
 #include "platform/request_box.hpp"
 #include "platform/settings_commit.hpp"
 #include "platform/settings_nvs.hpp"
 #include "platform/tasks.hpp"
 #include "platform/usb_service.hpp"
+#include "power/monitor.hpp"
 #include "protocol/can_messages.hpp"
 
 namespace {
@@ -85,8 +87,13 @@ void exchange(tail::Steering& steering, core::TimeUs now) {
     if (steering_control.count() % 10 == 0) can.send(steering.trim_report());
 }
 
+// 電圧と電流。app_mainのタスクだけが触る。
+platform::PowerLines power_lines;
+power::Monitor power_monitor(power_lines, power::kTailChannels);
+
 // helloとstatusのほかの要求に答える。
 void handle(const usb::Request& request, usb::Reply& reply) {
+    if (request.command == "power") return power_monitor.answer(reply);
     if (request.command == "get") return tail::list(reply, draft, request);
     const std::optional<tail::MaintenanceRequest> wanted = tail::parse_maintenance(request);
     reply.set_result(wanted ? maintenance_requests.ask(*wanted) : "err code=unknown_command");
@@ -197,10 +204,13 @@ extern "C" void app_main() {
     static platform::UsbService usb_service(owner);
     board::drive(board::pin::kLedStat, false);
     board::drive(board::pin::kLedError, false);
+    // 異常で再起動した後は、原因になり得るものを減らし、操舵だけにする。
+    if (power::kEnabled && !platform::restarted_by_fault()) power_monitor.begin();
     for (unsigned i = 0;; ++i) {
         board::set_level(board::pin::kLedStat, i / 50 % 2);
         board::set_level(board::pin::kLedError, error_led());
         usb_service.poll(add_status, handle);
+        power_monitor.poll();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

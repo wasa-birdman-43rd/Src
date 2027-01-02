@@ -21,6 +21,7 @@
 | `firmware/common/platform/tasks.hpp` | 操舵に必要なタスクを一定の周期で動かし、内蔵ウォッチドッグで見張る |
 | `firmware/common/platform/can_bus.hpp` | CANの送受信。受けたものはIDごとに最新の1つだけを持ち、送るものはためない |
 | `firmware/common/platform/latest.hpp`、`firmware/common/platform/request_box.hpp` | タスクの間で渡す最新値と、USBから操舵のタスクへ渡す要求 |
+| `firmware/common/power/`、`firmware/common/platform/power_lines.hpp` | 電圧と電流の監視。操舵とは独立していて、[止められる](#操舵だけに戻す) |
 | `firmware/common/settings/`、`firmware/common/platform/settings_nvs.hpp` | 設定の保存と、USBで読み書きする項目の表。2つの区画に1組ずつ置き、壊れていない新しい方を使う |
 | `firmware/common/protocol/usb_line.hpp`、`firmware/common/platform/usb_service.hpp` | PCからUSBで届いた要求に答える |
 | `firmware/common/partitions.csv` | フラッシュの区画。全基板で共通 |
@@ -30,8 +31,8 @@
 | `firmware/tail/src/drivers/ics_uart.hpp` | サーボとの1本線の通信（ICS）。送受信の切替えを含む |
 | `firmware/measurement/src/logic/` | 計測基板のセンサーの手順と、記録の形式。ハードウェアに依存せず、PC上で試験する |
 | `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、ADCとサーボとの通信の中身、整備モード、操縦桿の校正、設定の保存と読み書き、USBの要求と応答、計測基板のセンサーと記録、Docsとの一致 |
-| `tools/board_usb.py` | USBでつないだ基板の種類、版、状態をPCで読む。設定を読み書きし、操縦桿を校正し、Tailの舵を動かす |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、ADCとサーボとの通信の中身、整備モード、操縦桿の校正、設定の保存と読み書き、USBの要求と応答、電圧と電流の監視、計測基板のセンサーと記録、Docsとの一致 |
+| `tools/board_usb.py` | USBでつないだ基板の種類、版、状態、電圧と電流をPCで読む。設定を読み書きし、操縦桿を校正し、Tailの舵を動かす |
 | `tools/measurement_log.py` | 計測基板のmicroSDの記録をCSVに変換する |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
 | `tests/check_rules.py`、`.clang-tidy` | [コーディング規則](AGENTS.md#コーディング規則) のうち、機械で分かるものの検査 |
@@ -73,7 +74,36 @@ python tools/board_usb.py COM5 hello      # COM5は、基板のポート名に�
 python tools/board_usb.py COM5 status
 ```
 
-`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。CANがつながっていれば、`can` が `active`、Cockpitの `tail_ok` が `1` になります（基板のTAIL_OKのLEDも点きます）。Cockpitでは、操縦桿の指令（10000が100 %）と、入力の異常の種類を読めます。電圧と電流は未実装なので、まだ出ません。
+`status` の項目の意味は [Docs](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/maintenance_tool.md#112-コマンド) にあります。Tailでは舵の位置も読めます（設定が無くても読めます。`-1` は読めていない印です）。CANがつながっていれば、`can` が `active`、Cockpitの `tail_ok` が `1` になります（基板のTAIL_OKのLEDも点きます）。Cockpitでは、操縦桿の指令（10000が100 %）と、入力の異常の種類を読めます。
+
+### 電圧と電流を読む
+
+CockpitとTailの機能です。**実機では何も確かめていません。**
+
+```sh
+python tools/board_usb.py COM5 power              # Ctrl+Cで止めるまで表示する
+python tools/board_usb.py COM5 power before.txt   # 1回だけ読み、ファイルに残す
+```
+
+```text
+12:34:56 電池 12.31 V 36 mA | 降圧 3.33 V 88 mA | 3.3 V 3.32 V 85 mA | ラダー 12.30 V 3 mA | エレベーター 読めない
+```
+
+表示するのは、約0.5 sごと（`p` は押したとき）に読んだ、約0.08 sの平均です。その間の電流の山や電圧の落ち込みは見えません。電流は、電池から負荷へ流れる向きが正です。「読めない」は、測定のIC（INA226）から値を得られなかった印です。全部が読めないときは、I2Cの線の短絡も疑います。整備モードの中では、`p` で1回読めます。値は表示するだけで、電圧が下がっても警告や停止はしません。異常（パニック、内蔵ウォッチドッグ）で再起動した後は測らず、操舵だけを動かします。次に普通に起動し直すと（電源、RESET、整備モードの終了など）、また測ります。
+
+### 操舵だけに戻す
+
+電圧と電流の監視は、次のどちらかで外せます。設定と校正の値は、どちらの版に書き換えても残ります。
+
+- **監視だけを止める**：`firmware/common/power/monitor.hpp` の `kEnabled` を `false` にして書き込みます。操舵の修正は、最新のまま残ります。`power` を実行して `power_stopped` と断られれば、止まっています。試験に使うときは、書き換えをコミットしてからビルドします（しないと `version` に `-dirty` が付きます）。
+- **操舵までの版に戻す**：監視を入れる前のコミット `9931548` を、隣のフォルダーに取り出して書き込みます。今のフォルダーの変更は残ります。
+
+  ```sh
+  git worktree add ../Src-A 9931548
+  pio run -d ../Src-A/firmware/tail -t upload
+  ```
+
+  `power` を実行して `unknown_command` と断られれば、戻っています。片方の基板だけを戻しても動きます。
 
 ### 舵を1台ずつ動かす（整備モード）
 
@@ -115,7 +145,7 @@ python tools/board_usb.py COM5 write tail.txt    # ファイルの設定を書�
 
 ### 版の記録とビルド設定の変更
 
-- 起動ログの `version` はコミットを表します（ハッシュ。リリースの後は `v0.1.0` や `v0.1.0-2-gハッシュ` の形にもなります）。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。
+- 起動ログの `version` はコミットを表します（ハッシュ。リリースの後は `v0.1.0` や `v0.1.0-2-gハッシュ` の形にもなります）。試験記録に残してください。`-dirty` が付いていれば、コミットしていない変更が入っています。同じフォルダーで前にビルドしていると、版が古いまま残ることがあるので、試験に使う版は、下の `sdkconfig.基板名` を消してからビルドしてください。
 - `sdkconfig.defaults` が変わったら（pullで変わったときも）、生成済みの `sdkconfig.基板名`（`sdkconfig.cockpit` など）を消してからビルドしてください。残っていると古い値が優先されます。
 
 ## 計測基板
