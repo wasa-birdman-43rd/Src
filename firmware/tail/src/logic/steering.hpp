@@ -8,6 +8,7 @@
 #include <optional>
 
 #include "core/sealed.hpp"
+#include "protocol/can_messages.hpp"
 #include "settings.hpp"
 
 namespace tail {
@@ -18,20 +19,11 @@ inline constexpr TimeUs kReturnUs = TimeUs{protocol::kReturnToTrimMs} * 1000;
 inline constexpr TimeUs kCatchUpFullTravelUs = 300'000;  // 仮。中立から遠い方の端まで動く時間
 inline constexpr TimeUs kTrimWaitUs = 300'000;           // 仮。トリムを待ってから推定するまで
 inline constexpr TimeUs kMaxStepUs = 20'000;  // 仮。周期が遅れても、1回に進める時間の上限
-inline constexpr int kServoFaultCount = 5;    // 仮。続けて返信が無ければ、サーボの異常とみなす回数
-inline constexpr int kJogPerSecond = 500;     // 仮。整備で動かす速さ [目盛り/s]。約17度/s
+// 仮。届いたトリムがこれを超えて変わったら、舵の速さを制限する。長押しでは、1回に50ずつ変わる。
+inline constexpr int kTrimJump = 300;
+inline constexpr int kServoFaultCount = 5;  // 仮。続けて返信が無ければ、サーボの異常とみなす回数
+inline constexpr int kJogPerSecond = 500;   // 仮。整備で動かす速さ [目盛り/s]。約17度/s
 inline constexpr int kTrimEstimateLimit = 100;  // 推定を発進時のトリムから離してよい量 [目盛り]
-
-// CANから取り出した後の指令。ペイロードの形は未凍結なので、ここでは決めない。
-struct StickCommand {
-    std::int16_t stick[kAxisCount];  // -10000〜+10000
-    bool valid[kAxisCount];          // Cockpitが付けた「軸が有効」のフラグ
-    std::uint16_t sequence;
-};
-
-struct TrimCommand {
-    std::int16_t trim[kAxisCount];  // -10000〜+10000
-};
 
 // 再起動で消えないRAMに置く値。
 struct RetainedState {
@@ -71,9 +63,14 @@ class Steering {
     // 位置は、舵を動かし始めるときと、返信が戻ったときの出発点にだけ使う。
     void on_servo_reply(int axis, std::optional<int> position);
 
-    // 受けた指令。使わずに捨てたらfalseを返す。
-    [[nodiscard]] bool on_stick(const StickCommand& command, TimeUs received_at);
-    [[nodiscard]] bool on_trim(const TrimCommand& command);
+    // 受けた指令。値の範囲は、取り出すとき（protocol::unpack）に確かめてある。
+    // on_stick() は、前と同じ番号なら使わずにfalseを返す。
+    [[nodiscard]] bool on_stick(const protocol::Stick& command, TimeUs received_at);
+    void on_trim(const protocol::Trim& command);
+
+    // 0x245で知らせるトリム。受けた値（再起動の前に受けて残した値も含む）が無ければ、
+    // 発進時の値を返す。推定した値は知らせない。整備モードの間は、使えない印を付ける。
+    protocol::TailTrim trim_report() const;
 
     // 整備モードに入る。以後は指令を使わず、今の位置を保つ。通常へ戻すには再起動する。
     // 指令が届いている間は入らず、falseを返す。設定が無くても入れる。
@@ -108,6 +105,10 @@ class Steering {
         std::optional<float> hold_target;  // 整備モードで止める位置
     };
 
+    // トリムが、Cockpitから受けた値か。再起動の前に受けた値も含む。
+    bool has_received_trim() const {
+        return trim_source_ == TrimSource::kReceived || trim_source_ == TrimSource::kRetained;
+    }
     void load_retained(const Settings& settings);
     void save_retained();
     void estimate_trim_if_needed(const Settings& settings, bool fresh, TimeUs now);
@@ -124,8 +125,9 @@ class Steering {
     Axis axes_[kAxisCount];
     std::int16_t trim_[kAxisCount] = {};
     TrimSource trim_source_ = TrimSource::kUnknown;
+    protocol::Sequence trim_sequence_ = 0;  // 起動してから最後に受けた番号
 
-    std::optional<StickCommand> command_;
+    std::optional<protocol::Stick> command_;
     TimeUs last_command_at_ = 0;  // 起動直後は起動した時刻。途絶の判定に使う
     std::optional<TimeUs> waiting_trim_since_;
     TimeUs last_step_at_ = 0;

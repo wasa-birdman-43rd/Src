@@ -29,9 +29,10 @@ LOGIC_TESTS = [
     ("操縦桿を読むADC", "test_ads7038.cpp", ["cockpit"]),
     ("Cockpitのトリム", "test_cockpit_trim.cpp", ["cockpit"]),
     ("Cockpitの整備モードと校正", "test_calibration.cpp", ["cockpit"]),
+    ("CANのメッセージ", "test_can_messages.cpp", []),
     ("CockpitとTailの結合", "test_link.cpp", ["cockpit", "tail"]),
     ("設定の保存", "test_settings_store.cpp", ["cockpit"]),
-    ("USBの要求と応答", "test_usb_line.cpp", ["cockpit"]),
+    ("USBの要求と応答", "test_usb_line.cpp", []),
     ("計測基板のセンサーと記録", "test_measurement.cpp", ["measurement"]),
 ]
 
@@ -57,7 +58,9 @@ def run_logic_test(work, name, boards):
     for board in boards:
         sources += sorted((COMMON.parent / board / "src" / "logic").glob("*.cpp"))
     program = work / Path(name).stem
-    command = [CXX, *FLAGS, *SANITIZE, "-O1", f"-I{COMMON}", f"-I{COMMON.parent / boards[0] / 'src'}"]
+    command = [CXX, *FLAGS, *SANITIZE, "-O1", f"-I{COMMON}"]
+    if boards:
+        command.append(f"-I{COMMON.parent / boards[0] / 'src'}")
     command += [*map(str, sources), "-o", str(program)]
     for step in (command, [str(program)]):
         result = subprocess.run(step, capture_output=True, text=True, encoding="utf-8")

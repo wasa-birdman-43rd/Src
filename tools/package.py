@@ -31,11 +31,10 @@ def require(condition, message):
         raise PackageError(message)
 
 
-def read_settings_version(board):
-    """設定の形式の版を、ソースから読む。"""
-    path = ROOT / "firmware" / board / "src" / "logic" / "settings.hpp"
-    found = re.findall(r"kSettingsVersion = (\d+);", path.read_text(encoding="utf-8"))
-    require(len(found) == 1, f"{path} に kSettingsVersion が1つだけ無い")
+def read_version(path, name):
+    """設定の形式や通信の版を、ソースから読む。"""
+    found = re.findall(rf"\b{name} = (\d+);", (ROOT / "firmware" / path).read_text(encoding="utf-8"))
+    require(len(found) == 1, f"{path} に {name} が1つだけ無い")
     return int(found[0])
 
 
@@ -86,8 +85,8 @@ def make_package(board, commit, release, build, out):
         "board": board,
         "release": release or None,
         "commit": commit,
-        "settings_version": read_settings_version(board),
-        "protocol_version": None,  # CANは未凍結
+        "settings_version": read_version(f"{board}/src/logic/settings.hpp", "kSettingsVersion"),
+        "protocol_version": read_version("common/protocol/can_messages.hpp", "kVersion"),
         "files": [
             {
                 "name": name,

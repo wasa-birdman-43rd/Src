@@ -38,12 +38,10 @@ inline AxisSettings make_axis(double minus, double center, double plus, std::uin
 }
 
 // 試験用の設定。エレベーターは向きを逆にし、操舵感も変えて、取り違えを見つける。
-inline Settings make_settings() {
-    Settings s{};
-    s.axis[kRudder] = make_axis(0, 0.5, 1, 10000, 0);
-    s.axis[kElevator] = make_axis(1, 0.5, 0, 8000, 3000);
-    s.trim = kDefaultTrim;
-    return s;
+inline const Settings& make_settings() {
+    static const Settings settings = {
+        {make_axis(0, 0.5, 1, 10000, 0), make_axis(1, 0.5, 0, 8000, 3000)}, kDefaultTrim, {0, 0}};
+    return settings;
 }
 
 struct Cockpit {
@@ -60,7 +58,7 @@ struct Cockpit {
     std::function<void(AdcCycle&)> disturb;  // ADCから届いた値を書き換える
     std::function<void()> each_ms;           // 1 msごとに、操縦桿を動かすなど
     std::function<void()> each_command;      // 操舵制御の周期ごと
-    std::function<void(const std::optional<StickFrame>&)> each_send;  // CAN送信の周期ごと
+    std::function<void(const std::optional<protocol::Stick>&)> each_send;  // CAN送信の周期ごと
 
     explicit Cockpit(const Settings& settings = make_settings(), bool warm = false,
                      TimeUs start = 0)
@@ -122,5 +120,15 @@ struct Cockpit {
         return steering.phase(kRudder) == phase && steering.phase(kElevator) == phase;
     }
 };
+
+// 中立を確かめ終え、操縦桿が使える台。試験ごとに動かし直さず、写して使う。
+inline const Cockpit& ready_cockpit() {
+    static const Cockpit cockpit = [] {
+        Cockpit c;
+        c.run(600);
+        return c;
+    }();
+    return cockpit;
+}
 
 }  // namespace rig

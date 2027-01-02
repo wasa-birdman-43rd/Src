@@ -48,7 +48,7 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
     last_step_at_ = now;
 
     // begin()より前に検査した入力は、前の設定によるものなので使わない。
-    const bool started = input.started && input.updated_at > began_at_;
+    const bool started = input.updated_at > began_at_;
     Settings settings{};
     settings_corrupted_ = !settings_.open(settings) || (started && !input.settings_ok);
     for (int i = 0; i < kAxisCount; ++i) {
@@ -77,7 +77,8 @@ StickCommand Steering::step(const InputState& input, TimeUs now) {
     return out;
 }
 
-std::optional<StickFrame> StickSender::step(const core::Sealed<StickCommand>& latest, TimeUs now) {
+std::optional<protocol::Stick> StickSender::step(const core::Sealed<StickCommand>& latest,
+                                                 TimeUs now) {
     StickCommand command{};
     if (!latest.open(command)) {
         if (received_) {  // 最初の指令が届く前は、壊れたとみなさない
@@ -90,7 +91,7 @@ std::optional<StickFrame> StickSender::step(const core::Sealed<StickCommand>& la
     consecutive_corrupted_ = 0;
     if (now - command.made_at >= kStaleCommandUs) return std::nullopt;
 
-    StickFrame frame{};
+    protocol::Stick frame{};
     for (int i = 0; i < kAxisCount; ++i) {
         frame.stick[i] = command.stick[i];
         frame.valid[i] = command.valid[i] == 1;

@@ -11,6 +11,11 @@ using namespace cockpit;
 
 constexpr TimeUs kPeriod = 5'000;
 
+// Tailからの知らせ
+protocol::TailTrim held(int trim, bool received = true, bool launch = false) {
+    return {{0, static_cast<std::int16_t>(trim)}, received, launch, 0};
+}
+
 struct Panel {
     Trim trim;
     TimeUs now = 0;
@@ -20,7 +25,7 @@ struct Panel {
     explicit Panel(const TrimSettings& settings = kDefaultTrim, bool adopt = true) {
         trim.begin(settings, now);
         run(50);
-        if (adopt) (void)trim.on_readback(0, true);
+        if (adopt) trim.on_readback(held(0));
         run(5);
     }
 
@@ -167,7 +172,7 @@ void test_stuck() {
 void test_start() {
     Trim trim;
     trim.begin(kDefaultTrim, 0);
-    (void)trim.on_readback(0, true);
+    trim.on_readback(held(0));
     std::optional<std::int16_t> value;
     TimeUs now = 0;
     const auto run = [&](bool up, int ms) {
@@ -184,23 +189,30 @@ void test_start() {
     Panel holding(kDefaultTrim, false);
     holding.down = true;
     holding.run(1000);
-    (void)holding.trim.on_readback(0, true);
+    holding.trim.on_readback(held(0));
     holding.run(1000);
     check(holding.value == 0, "下げるボタンも、採用の前から押していたら使わない");
     waiting.up = true;
     waiting.run(1000);
     const bool silent = !waiting.value;
-    const bool refused = !waiting.trim.on_readback(1234, false) &&
-                         !waiting.trim.on_readback(10001, true) &&
-                         !waiting.trim.on_readback(-10001, true);
-    const bool adopted = waiting.trim.on_readback(-4321, true);
+    waiting.trim.on_readback(held(1234, false));
+    waiting.run(5);
+    const bool refused = !waiting.value;
+    waiting.trim.on_readback(held(-4321));
     waiting.run(1000);
-    check(silent && refused && adopted && waiting.value == -4321,
+    check(silent && refused && waiting.value == -4321,
           "Tailの値を採用するまで送らず、押していたボタンは押し直すまで使わない");
     waiting.up = false;
     waiting.run(50);
     waiting.press(waiting.up, 100);
-    check(!waiting.trim.on_readback(0, true) && waiting.value == -4171, "採用は、最初の1回だけ");
+    waiting.trim.on_readback(held(0));
+    waiting.run(5);
+    check(waiting.value == -4171, "採用は、最初の1回だけ");
+
+    Panel launched(kDefaultTrim, false);
+    launched.trim.on_readback(held(1000, false, true));
+    launched.run(5);
+    check(launched.value == 1000, "発進時のトリムも採用する");
 }
 
 void test_corrupted_settings() {

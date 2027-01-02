@@ -33,8 +33,8 @@ struct World {
 struct Cockpit {
     bool alive = true;
     bool trim_alive = true;
-    StickCommand stick{{0, 0}, {true, true}, 0};
-    TrimCommand trim{{0, 0}};
+    protocol::Stick stick{{0, 0}, {true, true}, 0};
+    protocol::Trim trim{{0, 0}, 0};
 };
 
 struct Tail {
@@ -65,7 +65,7 @@ struct Tail {
                     ++cockpit.stick.sequence;
                     (void)steering.on_stick(cockpit.stick, world.now);
                 }
-                if (cockpit.alive && cockpit.trim_alive) (void)steering.on_trim(cockpit.trim);
+                if (cockpit.alive && cockpit.trim_alive) steering.on_trim(cockpit.trim);
             }
             const Output output = steering.step(world.now);
             restart_required |= output.restart_required;
@@ -204,6 +204,16 @@ void test_normal_and_timeout() {
     check(at(outside, 7500, 7740) && from_outside.moved_gently(),
           "上下限の外から始まっても、変化率を制限して中へ戻る");
 
+    World far;  // Cockpitは電源を入れた直後で、操縦桿の中立を待っている
+    far.servo[0] = kIcsMin;
+    far.servo[1] = kIcsMax;
+    Cockpit waiting = cockpit;
+    waiting.stick.valid[kRudder] = waiting.stick.valid[kElevator] = false;
+    Tail from_far(far, false);
+    from_far.run(waiting, 3'000'000);
+    check(at(far, 7500, 7740) && from_far.moved_gently(),
+          "指令が無効のまま、遠くからトリムの位置へ戻るときも、変化率を制限する");
+
     cockpit.stick.stick[kRudder] = 10000;
     cockpit.stick.stick[kElevator] = -10000;
     tail.run(cockpit, 2 * kPeriod);
@@ -258,21 +268,19 @@ void test_rejected_commands() {
     World world;
     Steering steering(world.retained);
     steering.begin(kSettings, false, 0);
-    StickCommand stick{{0, 0}, {true, true}, 0};
+    protocol::Stick stick{{0, 0}, {true, true}, 0};
     check(steering.on_stick(stick, 0) && !steering.on_stick(stick, 0), "同じ番号の指令を捨てる");
     stick.sequence = 5;
     const bool newer = steering.on_stick(stick, 0);
     stick.sequence = 0;
     check(newer && steering.on_stick(stick, 0), "番号が戻っても受け入れる");
-    stick = {{10001, 0}, {true, true}, 1};
-    check(!steering.on_stick(stick, 0) && !steering.on_trim({{0, -10001}}), "範囲外の指令を捨てる");
 
     // 同じ指令が届き続けても、途絶とみなす。
     World frozen;
     Steering tail(frozen.retained);
     tail.begin(kSettings, false, 0);
     for (int i = 0; i < kAxisCount; ++i) tail.on_servo_reply(i, frozen.servo[i]);
-    (void)tail.on_trim({{0, 0}});
+    tail.on_trim({{0, 0}, 0});
     for (TimeUs now = 0; now <= 400'000; now += kPeriod) {
         (void)tail.on_stick({{0, 0}, {true, true}, 7}, now);
         tail.step(now);
@@ -567,6 +575,82 @@ void test_trim_estimate() {
           "トリムが無くても、残した位置は使う");
 }
 
+// Cockpitへ0x245で知らせるトリム。
+void test_trim_report() {
+    const auto is = [](const protocol::TailTrim& r, int trim, bool received, bool launch) {
+        return r.trim[kElevator] == trim && r.received == received && r.launch == launch;
+    };
+    World world;
+    Cockpit cockpit;
+    cockpit.trim.trim[kElevator] = 4000;
+    cockpit.trim.sequence = 321;
+    cockpit.trim_alive = false;
+    Tail tail(world, false);
+    const bool launch = is(tail.steering.trim_report(), 1000, false, true);
+    tail.run(cockpit, 1'000'000);
+    check(launch && tail.steering.trim_source() == TrimSource::kEstimated &&
+              is(tail.steering.trim_report(), 1000, false, true),
+          "受けるまでは発進時のトリムを知らせ、推定した値は知らせない");
+
+    cockpit.trim_alive = true;
+    tail.run(cockpit, 100'000);
+    const protocol::TailTrim received = tail.steering.trim_report();
+    Tail warm(world, true);
+    Tail cold(world, false);
+    check(is(received, 4000, true, false) && received.sequence == 321 &&
+              is(warm.steering.trim_report(), 4000, true, false) &&
+              is(cold.steering.trim_report(), 1000, false, true),
+          "受けたトリムは、内蔵WDTの再起動の後も知らせ、電源の入れ直しでは発進時の値に戻る");
+
+    Tail unset(world, false, std::nullopt);
+    const bool none = is(unset.steering.trim_report(), 0, false, false);
+    unset.run(cockpit, 100'000);
+    check(none && is(unset.steering.trim_report(), 4000, true, false),
+          "設定が使えなければ、受けるまでは使えないと知らせる");
+
+    const bool held = cold.steering.hold(world.now + 1'000'000);
+    check(held && is(cold.steering.trim_report(), 0, false, false),
+          "整備モードの間は、発進時のトリムを知らせない");
+}
+
+// 途絶の間にトリムが大きく変わり、戻った後も、しばらく操縦桿の指令だけが届く。
+void test_trim_jump() {
+    bool gentle = true, arrived = true;
+    for (TimeUs late = 0; late <= 1'000'000; late += 20'000) {
+        for (int mode = 0; mode < 4; ++mode) {
+            const bool restarted = mode & 1, valid = mode & 2;
+            World world;
+            Cockpit cockpit;
+            cockpit.trim.trim[kElevator] = -6000;
+            Tail before(world, false);
+            before.run(cockpit, 1'000'000);
+            Tail after(world, true);
+            Tail& tail = restarted ? after : before;
+            cockpit.alive = false;
+            tail.run(cockpit, 400'000);
+            cockpit.alive = true;
+            cockpit.trim_alive = false;
+            cockpit.trim.trim[kElevator] = 6000;
+            cockpit.stick.valid[kElevator] = valid;
+            tail.run(cockpit, late);
+            cockpit.trim_alive = true;
+            tail.run(cockpit, 1'500'000);
+            gentle &= tail.moved_gently();
+            arrived &= at(world, 7500, 7220);
+        }
+    }
+    check(gentle && arrived, "トリムが大きく変わって届いても、速さを制限して動かす");
+
+    World world;
+    Cockpit cockpit;
+    Tail tail(world, false);
+    tail.run(cockpit, 1'000'000);
+    cockpit.trim.trim[kElevator] += kTrimJump;
+    tail.run(cockpit, 20'000);
+    check(tail.both(AxisPhase::kNormal) && at(world, 7500, 7961),
+          "トリムのボタンで変わる量なら、制限しない");
+}
+
 // 再起動の時刻、長さ、通信の状態を変えて、舵が制限より速く動かないことを確かめる。
 void test_restart_sweep() {
     bool gentle = true, inside = true, arrived = true;
@@ -636,6 +720,8 @@ int main() {
     test_restart();
     test_servo_reply();
     test_trim_estimate();
+    test_trim_report();
+    test_trim_jump();
     test_restart_sweep();
     test_late_step();
     return failures == 0 ? 0 : 1;

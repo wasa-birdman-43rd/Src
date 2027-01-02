@@ -60,7 +60,6 @@ float NoiseFilter::update(float value) {
 void InputMonitor::begin(const Settings& settings, TimeUs now) {
     *this = InputMonitor();
     settings_.seal(settings);
-    state_.started = true;
     state_.settings_ok = true;
     state_.updated_at = now;
     for (AxisInput& axis : state_.axis) axis.candidate_since = now;

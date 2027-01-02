@@ -12,22 +12,29 @@
 
 namespace board {
 
-// 出力レベルを先に決めてから出力を有効にする（切替時に逆のレベルを出さない）。
-inline void drive(int gpio, bool level) {
-    ESP_ERROR_CHECK(gpio_set_level(static_cast<gpio_num_t>(gpio), level));
-    gpio_config_t config = {};
+inline void configure(int gpio, gpio_mode_t mode) {
+    gpio_config_t config = {};  // プルは使わない
     config.pin_bit_mask = std::uint64_t{1} << gpio;
-    config.mode = GPIO_MODE_OUTPUT;
+    config.mode = mode;
     ESP_ERROR_CHECK(gpio_config(&config));
 }
 
-// 入出力もプルも無効にする。gpio_reset_pin() は内部プルアップを有効にするので使わない。
-inline void release(int gpio) {
-    gpio_config_t config = {};
-    config.pin_bit_mask = std::uint64_t{1} << gpio;
-    config.mode = GPIO_MODE_DISABLE;
-    ESP_ERROR_CHECK(gpio_config(&config));
+// 出力レベルを先に決めてから出力を有効にする（切替時に逆のレベルを出さない）。
+inline void drive(int gpio, bool level) {
+    ESP_ERROR_CHECK(gpio_set_level(static_cast<gpio_num_t>(gpio), level));
+    configure(gpio, GPIO_MODE_OUTPUT);
 }
+
+// 入出力を無効にする。gpio_reset_pin() は内部プルアップを有効にするので使わない。
+inline void release(int gpio) { configure(gpio, GPIO_MODE_DISABLE); }
+
+inline void listen(int gpio) { configure(gpio, GPIO_MODE_INPUT); }
+
+// drive() か listen() で設定したピンのレベルを、書く、読む。
+inline void set_level(int gpio, bool level) {
+    gpio_set_level(static_cast<gpio_num_t>(gpio), level);
+}
+inline bool is_high(int gpio) { return gpio_get_level(static_cast<gpio_num_t>(gpio)) != 0; }
 
 inline void enter_safe_state() {
     drive(pin::kCanStb, true);  // CANトランシーバをスタンバイにする
