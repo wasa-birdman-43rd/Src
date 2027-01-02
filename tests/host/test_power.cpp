@@ -68,7 +68,10 @@ constexpr char kTailAnswer[] =
 void test_normal() {
     Rig tail;
     tail.monitor.begin();
-    tail.round();
+    check(tail.wires.begun, "始めるときに、線を使えるようにする");
+    tail.monitor.poll();
+    check(tail.wires.chips[0].idle(), "書いた後は、STOPで通信を終える");
+    for (int i = 1; i < kTurns; ++i) tail.monitor.poll();
     check(tail.has(kNone) && tail.has("elevator_ma=none not_read=5"),
           "設定を書いた回は、値を返さない");
     bool set = true;
