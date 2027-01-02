@@ -18,7 +18,7 @@ constexpr int kTurns = 10;      // 一巡の回数
 constexpr int kMaxWaits = 420;  // 1回のpoll()の待ち。1回5 µsなので、約2 ms
 constexpr char kNone[] = " batt_mv=none batt_ma=none";
 
-// 電池から順に、12.6 V・1.5 A、3.3 V・0.1 A、3.3 V・0.099 A、ラダー12.5 V・-0.02 A、
+// 電池から順に、12.6 V・1.5 A、3.3 V・0.05 A、3.3 V・0.099 A、ラダー12.5 V・-0.02 A、
 // エレベーター12.4 V・3.9 A。
 struct Rig {
     Wires wires;
@@ -26,10 +26,11 @@ struct Rig {
 
     explicit Rig(std::span<const power::Channel> channels = kTailChannels)
         : monitor(wires, channels) {
-        constexpr std::uint16_t kShunt[] = {3000, 400, 396, 0xFFB0, 15600};
+        constexpr std::uint8_t kAddress[] = {0x41, 0x45, 0x4F, 0x44, 0x40};  // 回路図の値
+        constexpr std::uint16_t kShunt[] = {3000, 200, 396, 0xFFB0, 15600};
         constexpr std::uint16_t kBus[] = {10080, 2640, 2640, 10000, 9920};
         for (std::size_t i = 0; i < channels.size(); ++i) {
-            wires.chips.emplace_back(channels[i].address);
+            wires.chips.emplace_back(kAddress[i]);
             wires.chips[i].reg[1] = kShunt[i];
             wires.chips[i].reg[2] = kBus[i];
         }
@@ -61,7 +62,7 @@ struct Rig {
 };
 
 constexpr char kTailAnswer[] =
-    "$7 ok batt_mv=12600 batt_ma=1500 buck_mv=3300 buck_ma=100 vdd_mv=3300 vdd_ma=99"
+    "$7 ok batt_mv=12600 batt_ma=1500 buck_mv=3300 buck_ma=50 vdd_mv=3300 vdd_ma=99"
     " rudder_mv=12500 rudder_ma=-20 elevator_mv=12400 elevator_ma=3900 not_read=";
 
 void test_normal() {
@@ -81,7 +82,7 @@ void test_normal() {
     Rig cockpit(kCockpitChannels);
     cockpit.start();
     check(cockpit.answer() ==
-              "$7 ok batt_mv=12600 batt_ma=750 buck_mv=3300 buck_ma=100 vdd_mv=3300 vdd_ma=99"
+              "$7 ok batt_mv=12600 batt_ma=750 buck_mv=3300 buck_ma=50 vdd_mv=3300 vdd_ma=99"
               " not_read=3",
           "Cockpitの3か所。電池のシャントは、Tailの2倍の10 mΩ");
 }
@@ -135,11 +136,12 @@ void test_setting_lost() {
           "設定が消えていたら、書き直す");
 }
 
-// 最初の2個を読む間の、あらゆる所で壊す。壊れた値を返さず、直したら次の一巡で読めるか。
+// 最初の2個を読む間の、あらゆる所で壊す。壊れた値を返さず、直したら二巡で読めるか
+// （一巡目は、設定を書くだけのことがある）。
 void break_anywhere(const char* name, const std::function<void(Wires&)>& break_it,
                     const std::function<void(Wires&)>& repair) {
     const std::span two(kTailChannels, 2);
-    const std::string batt = " batt_mv=12600 batt_ma=1500", buck = " buck_mv=3300 buck_ma=100";
+    const std::string batt = " batt_mv=12600 batt_ma=1500", buck = " buck_mv=3300 buck_ma=50";
     const std::string no_batt = kNone, no_buck = " buck_mv=none buck_ma=none";
     bool honest = true, bounded = true, recovered = true;
     int positions = 0;

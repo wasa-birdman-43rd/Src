@@ -50,7 +50,7 @@ class SoftI2c {
     }
 
     // 線を放して終わり、ここまでの通信が全部できたかを返す。
-    bool close() {
+    [[nodiscard]] bool close() {
         set_sda(false);
         set_scl(true);
         set_sda(true);

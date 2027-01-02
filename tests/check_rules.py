@@ -41,6 +41,14 @@ VIOLATIONS = [
     ("状態の書き忘れ", "enum class E { kA, kB }; int f(E e) { switch (e) { case E::kA: return 1; default: return 0; } }", "switch-enum"),
 ]
 
+# テンプレートは、使う型を決めないと、検査の一部（再帰、メモリの確保、戻り値など）が働かない。
+TEMPLATES = """
+struct AnyLines {
+    void begin(); void wait(); void set_scl(bool); void set_sda(bool); bool scl() const; bool sda() const;
+};
+template class power::Monitor<AnyLines>;
+"""
+
 
 def check(source, board, work):
     """違反の説明を返す。無ければ空の文字列。"""
@@ -68,7 +76,7 @@ def headers_of(board, work):
     paths = [path.relative_to(root).as_posix() for root, folders in roots.items()
              for folder in folders for path in sorted((root / folder).glob("*.hpp"))]
     source = work / f"headers_{board}.cpp"
-    source.write_text("".join(f'#include "{path}"\n' for path in paths), encoding="utf-8")
+    source.write_text("".join(f'#include "{path}"\n' for path in paths) + TEMPLATES, encoding="utf-8")
     return source
 
 

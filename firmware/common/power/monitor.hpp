@@ -2,6 +2,7 @@
 //
 // 測る場所の正本は、Docsの tail_control_board_spec.md §5.8・§5.9 と
 // cockpit_control_board_spec.md §5.5。レジスタの出典は、TIのデータシート（SBOS547C）。
+// 測る間隔、INA226の設定、I2Cの速さは仮（decisions/records/2027-01-02_power-over-usb.md）。
 #pragma once
 
 #include <array>
@@ -88,7 +89,7 @@ class Monitor {
     // 16回の平均。シャント4.156 ms、バス588 µs。1回の更新は最大83.5 msで、一巡に間に合う。
     static constexpr std::uint16_t kAveraging = 0x44F7;
 
-    std::optional<Reading> measure(const Channel& channel) {
+    [[nodiscard]] std::optional<Reading> measure(const Channel& channel) {
         const auto shunt = i2c_.read(channel.address, kShunt);
         if (!shunt) return std::nullopt;
         const auto bus = i2c_.read(channel.address, kBus);

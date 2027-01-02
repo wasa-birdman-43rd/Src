@@ -111,7 +111,7 @@ class Wires {
             if (scl_before && scl_now && sda_before != sda_now) {
                 sda_now ? chip.stop() : chip.start();
             }
-            if (!scl_before && scl_now) chip.rise(sda_now);
+            if (!scl_before && scl_now) chip.rise(sda_now && !rising_[1]);
             if (scl_before && !scl_now) chip.fall();
         }
         rising_[0] |= !scl_before && scl_level();
