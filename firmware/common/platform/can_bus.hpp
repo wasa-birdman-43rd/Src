@@ -25,6 +25,7 @@
 namespace platform {
 
 inline constexpr core::TimeUs kCanRecoverUs = 100'000;  // 仮。送れない状態が続いたら始め直すまで
+inline constexpr int kCanErrorWarning = 96;  // 誤りの数がこれ以上なら異常（CANの規格の値）
 
 template <typename Message>
 struct Received {
@@ -76,17 +77,15 @@ class CanBus {
     // 前のフレームを送り終えていなければ、送らない。結果は数えるだけで、次の周期に新しい値を送る。
     template <typename Message>
     void send(const Message& message) {
-        if (!idle()) {
-            ++not_sent_;
-            return;
+        transmit(Message::kId, protocol::pack(message));
+    }
+    // 送信の誤りが増えている間は、送らない。送るほどバスオフに近づき、操舵の受信まで止まるため。
+    void send(const protocol::Power& message) {
+        twai_node_status_t status = {};
+        if (!ready_ || twai_node_get_info(node_, &status, nullptr) != ESP_OK) return;
+        if (status.tx_error_count < kCanErrorWarning) {
+            transmit(message.id, protocol::pack(message));
         }
-        // ドライバは置き場所を覚えるので、送り終えるまで書き換えない。
-        payload_ = protocol::pack(message);
-        frame_ = {};
-        frame_.header.id = Message::kId;
-        frame_.buffer = payload_.data();
-        frame_.buffer_len = payload_.size();
-        if (twai_node_transmit(node_, &frame_, 0) != ESP_OK) ++not_sent_;
     }
 
     // 周期ごとに、send() の前に呼ぶ。バスオフか、送信が終わらない状態が続いたら、始め直す。
@@ -119,7 +118,7 @@ class CanBus {
         if (status.state == TWAI_ERROR_BUS_OFF) return "bus_off";
         // ドライバの状態は、誤りが減ってもwarningのまま戻らないことがあるので、数から決める。
         const auto errors = std::max(status.tx_error_count, status.rx_error_count);
-        if (errors < 96) return "active";
+        if (errors < kCanErrorWarning) return "active";
         return errors < 128 ? "warning" : "passive";
     }
 
@@ -141,6 +140,20 @@ class CanBus {
         StaticQueue_t control;
         std::uint8_t storage[sizeof(Raw)];
     };
+
+    void transmit(std::uint32_t id, const protocol::Payload& payload) {
+        if (!idle()) {
+            ++not_sent_;
+            return;
+        }
+        // ドライバは置き場所を覚えるので、送り終えるまで書き換えない。
+        payload_ = payload;
+        frame_ = {};
+        frame_.header.id = id;
+        frame_.buffer = payload_.data();
+        frame_.buffer_len = payload_.size();
+        if (twai_node_transmit(node_, &frame_, 0) != ESP_OK) ++not_sent_;
+    }
 
     bool idle() const { return ready_ && twai_node_transmit_wait_all_done(node_, 0) == ESP_OK; }
 

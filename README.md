@@ -92,11 +92,13 @@ python tools/board_usb.py COM5 power before.txt   # 1回だけ読み、ファイ
 
 表示するのは、約0.5 sごと（`p` は押したとき）に読んだ、約0.08 sの平均です。その間の電流の山や電圧の落ち込みは見えません。電流は、電池から負荷へ流れる向きが正です。「読めない」は、測定のIC（INA226）から値を得られなかった印です。全部が読めないときは、I2Cの線の短絡も疑います。整備モードの中では、`p` で1回読めます。値は表示するだけで、電圧が下がっても警告や停止はしません。異常（パニック、内蔵ウォッチドッグ）で再起動した後は測らず、操舵だけを動かします。次に普通に起動し直すと（電源、RESET、整備モードの終了など）、また測ります。
 
+同じ値を、CANにも送ります。測る場所ごとに1本、約10 Hzです（IDは [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md)）。**受けて記録や表示をする基板は、まだありません。** CANの送信の誤りが増えている間は、操舵を優先して送りません。
+
 ### 操舵だけに戻す
 
 電圧と電流の監視は、次のどちらかで外せます。設定と校正の値は、どちらの版に書き換えても残ります。
 
-- **監視だけを止める**：`firmware/common/power/monitor.hpp` の `kEnabled` を `false` にして書き込みます。操舵の修正は、最新のまま残ります。`power` を実行して `power_stopped` と断られれば、止まっています。試験に使うときは、書き換えをコミットしてからビルドします（しないと `version` に `-dirty` が付きます）。
+- **監視だけを止める**：`firmware/common/power/monitor.hpp` の `kEnabled` を `false` にして書き込みます。操舵の修正は、最新のまま残ります。CANへの送信も止まります。`power` を実行して `power_stopped` と断られれば、止まっています。試験に使うときは、書き換えをコミットしてからビルドします（しないと `version` に `-dirty` が付きます）。
 - **操舵までの版に戻す**：監視を入れる前のコミット `9931548` を、隣のフォルダーに取り出して書き込みます。今のフォルダーの変更は残ります。
 
   ```sh
@@ -190,7 +192,7 @@ GitHub Actionsが次を実行します。
 
 | 項目 | 現在の扱い | 決める場所 |
 | --- | --- | --- |
-| 操舵の3本（0x020、0x021、0x245）のほかの、CAN IDとペイロード | 定義していない。状態、電流、時刻同期は送らない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
+| 操舵の3本と、電圧と電流の8本のほかの、CAN IDとペイロード | 定義していない。サーボの実位置などの状態と、時刻同期は送らない | [CAN ID台帳](https://github.com/wasa-birdman-43rd/Docs/blob/main/interface/can_id_list.md) ／ [操舵CAN共通仕様](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/steering_can_interface.md) |
 | 飛行用ビルドの設定（ログ停止など） | 未作成 | [Cockpit仕様 §12.6](https://github.com/wasa-birdman-43rd/Docs/blob/main/specifications/cockpit_control_board_spec.md#126-診断記録microsd) |
 
 ## 変更するとき

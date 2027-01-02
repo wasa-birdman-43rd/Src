@@ -1,7 +1,8 @@
 // 操舵CANの共有定義。CAN IDとペイロードは、このファイルにだけ書く。
 //
 // 正本はDocsの interface/can_id_list.md と specifications/steering_can_interface.md、ビットの並びは
-// decisions/records/2027-01-01_can-steering-frames.md。ここに無いIDは未決定なので、使わない。
+// decisions/records/ の 2027-01-01_can-steering-frames.md（操舵）と 2027-01-02_power-over-can.md
+// （電圧と電流）。ここに無いIDは未決定なので、使わない。
 #pragma once
 
 #include <array>
@@ -54,20 +55,26 @@ struct TailTrim {
     Sequence sequence;  // 最後に受けた0x021の番号
 };
 
+// 電圧と電流。測る場所ごとに1本、1回測るごとに送る（約10 Hz）。どの場所も、IDのほかは同じ形。
+struct Power {
+    std::uint32_t id;
+    std::uint16_t millivolts;
+    std::int16_t milliamps;  // 電池から負荷へ流れる向きが正
+    bool valid;              // falseなら測れていない。値は0にする
+    Sequence sequence;       // その場所を測るたびに1進める
+};
+inline constexpr std::uint32_t kCockpitBatteryId = 0x221, kCockpitVddId = 0x223,
+                               kCockpitBuckId = 0x224;
+inline constexpr std::uint32_t kTailBatteryId = 0x241, kTailVddId = 0x243, kTailBuckId = 0x244,
+                               kTailRudderId = 0x246, kTailElevatorId = 0x247;
+
 using Payload = std::array<std::uint8_t, 8>;
 
 namespace detail {
 
-// 3つのメッセージに共通の並び。16 bitずつ、下位のバイトを先に置く。
-struct Fields {
-    std::int16_t value[2];
-    Sequence sequence;
-    bool bit[2];
-};
-
-constexpr Payload pack(const Fields& fields) {
-    const int flags = (kVersion << 12) | (fields.bit[1] ? 2 : 0) | (fields.bit[0] ? 1 : 0);
-    const int words[] = {fields.value[0], fields.value[1], fields.sequence, flags};
+// 全部のメッセージに共通の並び。16 bitずつ、下位のバイトを先に置く。最後の4 bitは通信の版。
+constexpr Payload pack_words(int first, int second, Sequence sequence, int flags) {
+    const int words[] = {first, second, sequence, (kVersion << 12) | flags};
     Payload payload{};
     for (std::size_t i = 0; i < std::size(words); ++i) {
         const auto word = static_cast<std::uint16_t>(words[i]);
@@ -75,6 +82,18 @@ constexpr Payload pack(const Fields& fields) {
         payload[2 * i + 1] = static_cast<std::uint8_t>(word >> 8);
     }
     return payload;
+}
+
+// 操舵の3本に共通の中身
+struct Fields {
+    std::int16_t value[2];
+    Sequence sequence;
+    bool bit[2];
+};
+
+constexpr Payload pack(const Fields& fields) {
+    return pack_words(fields.value[0], fields.value[1], fields.sequence,
+                      (fields.bit[1] ? 2 : 0) | (fields.bit[0] ? 1 : 0));
 }
 
 // 版が違うか、値が範囲外なら、nulloptを返す。
@@ -103,6 +122,9 @@ constexpr Payload pack(const Trim& m) {
 }
 constexpr Payload pack(const TailTrim& m) {
     return detail::pack({{m.trim[0], m.trim[1]}, m.sequence, {m.received, m.launch}});
+}
+constexpr Payload pack(const Power& m) {
+    return detail::pack_words(m.millivolts, m.milliamps, m.sequence, m.valid ? 1 : 0);
 }
 
 // 受けた8バイトを、unpack<Stick>(payload) のように取り出す。使えなければ、nulloptを返す。

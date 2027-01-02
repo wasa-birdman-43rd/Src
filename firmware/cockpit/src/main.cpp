@@ -125,11 +125,18 @@ void steering_task(void*) {
     });
 }
 
+// 電圧と電流。app_mainのタスクが測って書き、CANのタスクが送る。
+platform::PowerLines power_lines;
+power::Monitor power_monitor(power_lines, power::kCockpitChannels);
+platform::Latest<power::Reports> latest_power;
+
 // 5 msごとに、Tailからの知らせとボタンを読む。操縦桿の指令とトリムは、4回に1回ずつ（50 Hz）送る。
+// 電圧と電流は、操縦桿の指令の次の回に1本ずつ（1か所につき約10 Hz）送る。
 void exchange(cockpit::Trim& trim, core::TimeUs now) {
     static cockpit::StickSender sender;
     static protocol::Sequence trim_sequence = 0;
     static std::optional<core::TimeUs> heard_at;
+    static power::Outbox outbox;
 
     if (const auto tail = can.take<protocol::TailTrim>()) {
         heard_at = tail->at;
@@ -146,6 +153,8 @@ void exchange(cockpit::Trim& trim, core::TimeUs now) {
         if (stick) can.send(*stick);
     } else if (turn == 2 && value) {
         can.send(protocol::Trim{{0, *value}, trim_sequence++});
+    } else if (turn == 1) {
+        if (const auto power = outbox.take(latest_power.read())) can.send(*power);
     }
     latest_link.write({heard_at && now - *heard_at < kTailOkUs, value,
                        trim.up_stuck() || trim.down_stuck(), sender.corrupted_count()});
@@ -244,10 +253,6 @@ cockpit::AdcAverage wait_for_average() {
     return {};
 }
 
-// 電圧と電流。app_mainのタスクだけが触る。
-platform::PowerLines power_lines;
-power::Monitor power_monitor(power_lines, power::kCockpitChannels);
-
 // helloとstatusのほかの要求に答える。
 void handle(const usb::Request& request, usb::Reply& reply) {
     if (request.command == "adc") return add_adc(reply);
@@ -315,6 +320,7 @@ extern "C" void app_main() {
         board::set_level(board::pin::kLedTailOk, latest_link.read().tail_ok);
         usb_service.poll(add_status, handle);
         power_monitor.poll();
+        latest_power.write(power_monitor.reports());
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

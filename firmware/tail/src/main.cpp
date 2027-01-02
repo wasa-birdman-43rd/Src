@@ -87,9 +87,17 @@ void exchange(tail::Steering& steering, core::TimeUs now) {
     if (steering_control.count() % 10 == 0) can.send(steering.trim_report());
 }
 
-// 電圧と電流。app_mainのタスクだけが触る。
+// 電圧と電流。app_mainのタスクが測って書き、操舵のタスクがCANで送る。
 platform::PowerLines power_lines;
 power::Monitor power_monitor(power_lines, power::kTailChannels);
+platform::Latest<power::Reports> latest_power;
+
+// 測った場所を、1回に1本ずつ送る（1か所につき約10 Hz）。10 msごとに呼ぶ。
+void send_power() {
+    static power::Outbox outbox;
+    if (steering_control.count() % 10 == 0) return;  // トリムを送った回
+    if (const auto power = outbox.take(latest_power.read())) can.send(*power);
+}
 
 // helloとstatusのほかの要求に答える。
 void handle(const usb::Request& request, usb::Reply& reply) {
@@ -131,6 +139,7 @@ void steering_task(void*) {
         for (int i = 0; i < core::kAxisCount; ++i) {
             talk_to_servo(uart, steering, i, output.position[i]);
         }
+        send_power();  // 送信の終わりの割込みを、サーボの返信に重ねない
     });
 }
 
@@ -211,6 +220,7 @@ extern "C" void app_main() {
         board::set_level(board::pin::kLedError, error_led());
         usb_service.poll(add_status, handle);
         power_monitor.poll();
+        latest_power.write(power_monitor.reports());
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
