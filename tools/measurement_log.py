@@ -18,10 +18,24 @@ PAGE_SIZE = 512
 HEADER = struct.Struct("<IHHIIIIq")
 RECORD = struct.Struct("<BBi")
 MAGIC = 0x474C4D57
-VERSION = 1
+VERSIONS = (1, 2)  # 1には、CANの記録が無い
 
-BOOT, IMU, DIFF_PRESSURE, PRESSURE, ALTITUDE, PULSES, POWER, HEALTH = range(1, 9)
+BOOT, IMU, DIFF_PRESSURE, PRESSURE, ALTITUDE, PULSES, POWER, HEALTH, CAN, CAN_COUNT = range(1, 11)
 SENSOR_TIME_S = 39.0625e-6
+
+# CANのIDと中身。正本は firmware/common/protocol/can_messages.hpp で、変えたらここも直す。
+CAN_VERSION = 1
+CAN_POWER = {
+    0x221: "cockpit_batt",
+    0x223: "cockpit_vdd",
+    0x224: "cockpit_buck",
+    0x241: "tail_batt",
+    0x243: "tail_vdd",
+    0x244: "tail_buck",
+    0x246: "tail_rudder",
+    0x247: "tail_elevator",
+}
+CAN_STEERING = {0x020: "stick", 0x021: "trim", 0x245: "tail_trim"}
 
 COLUMNS = {
     "imu": ["time_s", "sensor_time", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps"],
@@ -33,6 +47,13 @@ COLUMNS = {
     "health": ["time_s"]
     + [f"{s}_{k}" for s in ("imu", "dp", "p") for k in ("samples", "errors", "restarts")]
     + ["imu_lost", "alt_samples", "pulses_dropped", "write_max_us", "write_errors", "free_heap"],
+    "can_power": ["time_s", "place", "v", "a", "sequence"],
+    # bit0とbit1は、stickではラダーとエレベーターの有効、tail_trimでは、Cockpitから受けた値か、
+    # 発進時の値か。どれも0の値は、使われていない。trimでは使わない。
+    "can_steering": ["time_s", "message", "rudder_percent", "elevator_percent", "sequence"]
+    + ["bit0", "bit1"],
+    "can_other": ["time_s", "id", "data"],
+    "can_count": ["time_s", "received", "lost"],
 }
 
 
@@ -46,7 +67,7 @@ def read_pages(path):
                 continue
             if zlib.crc32(data[:-4]) != struct.unpack_from("<I", data, PAGE_SIZE - 4)[0]:
                 continue
-            if header[1] != VERSION:
+            if header[1] not in VERSIONS:
                 raise ValueError(f"{path.name}: 形式の版 {header[1]} は読めない")
             yield header, data[HEADER.size : HEADER.size + header[2]]
 
@@ -130,6 +151,26 @@ class Boot:
             self.row("power", [t, *row])
         elif kind == HEALTH:
             self.row("health", [t, *struct.unpack("<" + "IHH" * 3 + "6I", data)])
+        elif kind == CAN:
+            self.add_can(t, *struct.unpack_from("<H", data), data[2:])
+        elif kind == CAN_COUNT:
+            self.row("can_count", [t, *struct.unpack("<2I", data)])
+
+    def add_can(self, t, can_id, data):
+        flags = struct.unpack_from("<H", data, 6)[0] if len(data) == 8 else 0
+        if flags >> 12 == CAN_VERSION:
+            bits = [flags & 1, flags >> 1 & 1]
+            if can_id in CAN_POWER:
+                millivolts, milliamps, sequence = struct.unpack_from("<HhH", data)
+                values = [millivolts / 1000, milliamps / 1000] if bits[0] else ["", ""]
+                self.row("can_power", [t, CAN_POWER[can_id], *values, sequence])
+                return
+            rudder, elevator, sequence = struct.unpack_from("<hhH", data)
+            if can_id in CAN_STEERING and max(abs(rudder), abs(elevator)) <= 10000:
+                values = [rudder / 100, elevator / 100]
+                self.row("can_steering", [t, CAN_STEERING[can_id], *values, sequence, *bits])
+                return
+        self.row("can_other", [t, f"0x{can_id:03X}", data.hex(" ")])
 
     def write_waiting(self):
         for t, channel, ticks in self.waiting:

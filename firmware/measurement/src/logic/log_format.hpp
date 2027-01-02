@@ -2,7 +2,7 @@
 //
 // 512バイトのページを並べる。1ページの中に、種類と長さの違うレコードを詰める。数はすべて
 // リトルエンディアン。センサーの値は換算前のまま残し、後から校正し直せるようにする。
-// 形式は提案で、決まっていない。変えたら kVersion を増やし、読み出しの道具も直す。
+// 形式は提案で、変わることがある。変えたら kVersion を増やし、読み出しの道具も直す。
 #pragma once
 
 #include <cstddef>
@@ -14,7 +14,7 @@
 namespace logfmt {
 
 inline constexpr std::uint32_t kMagic = 0x474C4D57;  // "WMLG"
-inline constexpr std::uint16_t kVersion = 1;
+inline constexpr std::uint16_t kVersion = 2;         // 1には、CANの2種類が無い
 inline constexpr std::size_t kPageSize = 512;
 
 enum class Type : std::uint8_t {
@@ -27,6 +27,8 @@ enum class Type : std::uint8_t {
                         // 時刻の単位は 1/Boot::capture_hz 秒。レコードの時刻は最後の立上り
     kPower = 7,         // Power
     kHealth = 8,        // Health。1秒ごと
+    kCan = 9,           // CanFrame。dataは届いた長さ（0〜8）だけを書く。時刻は受け終えた時刻
+    kCanCount = 10,     // CanCount。1秒ごと
 };
 
 struct Boot {
@@ -82,9 +84,20 @@ struct Health {
     std::uint32_t free_heap;
 };
 
+struct CanFrame {
+    std::uint16_t id;
+    std::uint8_t data[8];  // 並びの正本は protocol/can_messages.hpp
+};
+
+// 起動してからの数
+struct CanCount {
+    std::uint32_t received;  // 受けた本数。捨てた分も含む
+    std::uint32_t lost;      // 記録の置き場へ渡す前に捨てた本数
+};
+
 static_assert(sizeof(Boot) == 40 && sizeof(ImuFrame) == 14 && sizeof(DiffPressure) == 6 &&
               sizeof(Pressure) == 8 && sizeof(Altitude) == 2 && sizeof(Power) == 14 &&
-              sizeof(Health) == 48);
+              sizeof(Health) == 48 && sizeof(CanFrame) == 10 && sizeof(CanCount) == 8);
 
 struct PageHeader {
     std::uint32_t magic;
