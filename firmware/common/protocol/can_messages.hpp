@@ -1,8 +1,8 @@
 // 操舵CANの共有定義。CAN IDとペイロードは、このファイルにだけ書く。
 //
 // 正本はDocsの interface/can_id_list.md と specifications/steering_can_interface.md、ビットの並びは
-// decisions/records/ の 2027-01-01_can-steering-frames.md（操舵）と 2027-01-02_power-over-can.md
-// （電圧と電流）。ここに無いIDは未決定なので、使わない。
+// decisions/records/ の 2027-01-01_can-steering-frames.md（操舵）、2027-01-02_power-over-can.md
+// （電圧と電流）、2027-01-02_status-can.md（状態と時刻）。ここに無いIDは未決定なので、使わない。
 #pragma once
 
 #include <array>
@@ -68,6 +68,66 @@ inline constexpr std::uint32_t kCockpitBatteryId = 0x221, kCockpitVddId = 0x223,
 inline constexpr std::uint32_t kTailBatteryId = 0x241, kTailVddId = 0x243, kTailBuckId = 0x244,
                                kTailRudderId = 0x246, kTailElevatorId = 0x247;
 
+// ここから下の、状態と時刻は、表示、記録、点検だけに使う。操舵指令を変えない。まだ送っていない。
+
+// 時刻同期。Cockpit→Tail、計測基板、10 Hz。
+struct TimeSync {
+    static constexpr std::uint32_t kId = 0x220;
+    std::uint32_t milliseconds;  // Cockpitが起動してからの時刻
+    std::uint16_t session_id;    // 起動ごとの乱数。0は使わない
+    Sequence sequence;           // 下位12 bitだけを送る
+};
+
+// 起動報告。1 Hz。どちらの基板も、IDのほかは同じ形。
+inline constexpr std::uint32_t kCockpitBootId = 0x22F, kTailBootId = 0x24F;
+struct Boot {
+    std::uint32_t id;
+    std::uint32_t git_hash;      // 先頭8桁
+    std::uint16_t settings_crc;  // 起動時に読んだ設定のCRC-32の下位16 bit。使えなければ0
+    std::uint8_t reset_reason;   // esp_reset_reason()の値（0〜15）
+    bool modified;               // コミットしていない変更を含む
+    bool settings_ok;
+    bool only_copy;  // 設定が片方の組しか残っていない
+};
+
+// Tailの診断。10 Hz。回数は起動時に0へ戻り、上限で止める。
+struct TailDiagnostics {
+    static constexpr std::uint32_t kId = 0x242;
+    std::uint16_t missed;       // 0x020の欠落数
+    std::uint8_t timeouts;      // 0x020が途絶えた回数
+    std::uint8_t longest_gap;   // 0x020の最大の途絶時間 [20 ms]
+    std::uint8_t tx_errors;     // CANの送信エラーカウンタ
+    std::uint8_t rx_errors;     // CANの受信エラーカウンタ
+    std::uint8_t no_reply;      // サーボが返信しなかった回数。2台の合計
+    std::uint8_t can_restarts;  // CANを始め直した回数（0〜15）
+};
+
+// サーボの角度。舵の中立から、操舵指令の正の向きを正として、0.01度単位で表す。
+// 8000目盛りを270度とした固定の換算で、舵面の角度ではない。
+struct ServoAngles {
+    std::int16_t centidegrees[2];
+    bool valid[2];        // falseなら、値は0にする
+    std::uint16_t cycle;  // 組の番号。下位10 bitだけを送る。同じ回の2本に、同じ番号を入れる
+};
+
+// サーボへ送った指令。Tail→Cockpit、計測基板、50 Hz。
+struct ServoCommand {
+    static constexpr std::uint32_t kId = 0x248;
+    ServoAngles angles;
+    Sequence stick_sequence;  // 最後に使った0x020の番号
+};
+
+// 実位置と操舵の状態。Tail→Cockpit、計測基板、50 Hz。
+struct ServoPosition {
+    static constexpr std::uint32_t kId = 0x249;
+    ServoAngles angles;
+    std::uint8_t phase[2];  // 0：待機、1：追いつき中、2：通常、3：戻り中、4：トリムの位置で待機
+    bool limited[2];        // 上限か下限で止められた
+    bool servo_fault[2];    // サーボが続けて返信しない
+    bool maintenance;
+    std::uint8_t trim_source;  // 0：無い、1：推定、2：再起動の前に受けた値、3：受けた値
+};
+
 using Payload = std::array<std::uint8_t, 8>;
 
 namespace detail {
@@ -125,6 +185,39 @@ constexpr Payload pack(const TailTrim& m) {
 }
 constexpr Payload pack(const Power& m) {
     return detail::pack_words(m.millivolts, m.milliamps, m.sequence, m.valid ? 1 : 0);
+}
+
+constexpr Payload pack(const TimeSync& m) {
+    return detail::pack_words(static_cast<int>(m.milliseconds & 0xFFFF),
+                              static_cast<int>(m.milliseconds >> 16), m.session_id,
+                              m.sequence & 0xFFF);
+}
+constexpr Payload pack(const Boot& m) {
+    const int flags = (m.modified ? 1 : 0) | (m.reset_reason & 0xF) << 1 |
+                      (m.settings_ok ? 1 << 5 : 0) | (m.only_copy ? 1 << 6 : 0);
+    return detail::pack_words(static_cast<int>(m.git_hash & 0xFFFF),
+                              static_cast<int>(m.git_hash >> 16), m.settings_crc, flags);
+}
+constexpr Payload pack(const TailDiagnostics& m) {
+    return detail::pack_words(m.missed, m.timeouts | m.longest_gap << 8,
+                              static_cast<Sequence>(m.tx_errors | m.rx_errors << 8),
+                              m.no_reply | (m.can_restarts & 0xF) << 8);
+}
+namespace detail {
+constexpr Payload pack_angles(const ServoAngles& a, std::uint16_t word) {
+    return pack_words(a.centidegrees[0], a.centidegrees[1], word,
+                      (a.valid[0] ? 1 : 0) | (a.valid[1] ? 2 : 0) | (a.cycle & 0x3FF) << 2);
+}
+}  // namespace detail
+constexpr Payload pack(const ServoCommand& m) {
+    return detail::pack_angles(m.angles, m.stick_sequence);
+}
+constexpr Payload pack(const ServoPosition& m) {
+    const int state = (m.phase[0] & 7) | (m.phase[1] & 7) << 3 | (m.limited[0] ? 1 << 6 : 0) |
+                      (m.limited[1] ? 1 << 7 : 0) | (m.servo_fault[0] ? 1 << 8 : 0) |
+                      (m.servo_fault[1] ? 1 << 9 : 0) | (m.maintenance ? 1 << 10 : 0) |
+                      (m.trim_source & 3) << 11;
+    return detail::pack_angles(m.angles, static_cast<std::uint16_t>(state));
 }
 
 // 受けた8バイトを、unpack<Stick>(payload) のように取り出す。使えなければ、nulloptを返す。
