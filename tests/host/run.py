@@ -84,10 +84,15 @@ def main():
         work = Path(directory)
         source = HERE / "test_safe_state.cpp"
 
-        for board in ("COCKPIT", "TAIL", "MEASUREMENT"):
-            print(f"== {board}", flush=True)
-            program = work / board.lower()
-            result = compile_cpp(source, COMMON, [f"-DBOARD_{board}"], program)
+        for what, test, board in (
+            ("COCKPIT", source, "COCKPIT"),
+            ("TAIL", source, "TAIL"),
+            ("MEASUREMENT", source, "MEASUREMENT"),
+            ("操舵のCANの送受信", HERE / "test_can_bus.cpp", "TAIL"),
+        ):
+            print(f"== {what}", flush=True)
+            program = work / f"{test.stem}_{board.lower()}"
+            result = compile_cpp(test, COMMON, [f"-DBOARD_{board}", *SANITIZE], program)
             report(result.returncode == 0, "コンパイル", result.stderr)
             if result.returncode == 0:
                 failed |= subprocess.run([str(program)]).returncode != 0

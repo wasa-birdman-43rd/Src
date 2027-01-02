@@ -31,7 +31,7 @@
 | `firmware/tail/src/drivers/ics_uart.hpp` | サーボとの1本線の通信（ICS）。送受信の切替えを含む |
 | `firmware/measurement/src/logic/` | 計測基板のセンサーの手順と、記録の形式。ハードウェアに依存せず、PC上で試験する |
 | `apps/pilot/` | パイロット用と追走用のスマホ表示（草案）。[説明](apps/pilot/README.md) |
-| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、ADCとサーボとの通信の中身、整備モード、操縦桿の校正、設定の保存と読み書き、USBの要求と応答、電圧と電流の監視、計測基板のセンサーと記録、Docsとの一致 |
+| `tests/` | PC上で動く検査。GPIO割当、起動直後の状態、外部ウォッチドッグへの信号、操舵の判断、CockpitとTailの結合、操舵のCANの送受信、ADCとサーボとの通信の中身、整備モード、操縦桿の校正、設定の保存と読み書き、USBの要求と応答、電圧と電流の監視、計測基板のセンサーと記録、Docsとの一致 |
 | `tools/board_usb.py` | USBでつないだ基板の種類、版、状態、電圧と電流をPCで読む。設定を読み書きし、操縦桿を校正し、Tailの舵を動かす |
 | `tools/measurement_log.py` | 計測基板のmicroSDの記録をCSVに変換する |
 | `tools/package.py` | ビルド結果を検査し、書込みパッケージを作る |
